@@ -6,6 +6,7 @@ package org.fcitx.fcitx5.android.input.keyboard
 
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
+import org.fcitx.fcitx5.android.input.smartenter.SmartEnterMatcher
 
 enum class SmartEnterMode(override val stringRes: Int) : ManagedPreferenceEnum {
     Off(R.string.smart_enter_off),
@@ -13,8 +14,7 @@ enum class SmartEnterMode(override val stringRes: Int) : ManagedPreferenceEnum {
     AllApps(R.string.smart_enter_all_apps);
 
     companion object {
-        const val DEFAULT_PACKAGES =
-            "com.twitter.android, com.instagram.android, jp.naver.line.android, com.kakao.talk"
+        val DEFAULT_PACKAGES = SmartEnterMatcher.DEFAULT_PACKAGES
     }
 }
 

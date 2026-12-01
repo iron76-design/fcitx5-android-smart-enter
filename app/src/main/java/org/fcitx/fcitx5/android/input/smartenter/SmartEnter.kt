@@ -26,12 +26,26 @@ object SmartEnter {
         val raw = prefs.smartEnterPackages.getValue()
         if (raw != cachedRaw) {
             cachedRaw = raw
-            cachedSet = raw.split(',', ';', ' ', '\n', '\t', '，')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
+            cachedSet = SmartEnterMatcher.parsePackageList(raw).toSet()
         }
         return cachedSet
+    }
+
+    /**
+     * v2.1 persisted the default list without TikTok or Douyin. Upgrade that saved list once,
+     * so Enter in those comment boxes is handled without asking the user to edit the list.
+     */
+    private fun ensurePackageList() {
+        val stored = prefs.smartEnterPackages.getValue()
+        val upgraded = SmartEnterMatcher.upgradePackageList(
+            stored,
+            SmartEnterMatcher.LEGACY_V21_PACKAGES,
+            SmartEnterMode.DEFAULT_PACKAGES
+        )
+        if (upgraded != stored) {
+            prefs.smartEnterPackages.setValue(upgraded)
+            cachedRaw = null
+        }
     }
 
     /**
@@ -41,6 +55,7 @@ object SmartEnter {
         info ?: return false
         val mode = prefs.smartEnterMode.getValue()
         if (mode == SmartEnterMode.Off) return false
+        ensurePackageList()
         val pkg = info.packageName ?: return false
         if (mode == SmartEnterMode.ListedApps && pkg !in packageSet()) return false
         // only plain text fields; leave numbers, phones, dates and passwords alone

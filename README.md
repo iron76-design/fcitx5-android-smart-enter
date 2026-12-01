@@ -10,6 +10,7 @@
 - 在系统无障碍设置中启用「Fcitx5 智能回车」。Android 13 及以上若开关不可用，先到应用信息页允许「受限设置」。
 - 长按回车插入换行。
 - 在 X 里回复评论时，智能回车会点回复栏顶部的「回复 / 发布」，不会点帖子右上角的「更多」菜单。
+- 在 TikTok（`com.zhiliaoapp.musically`、`com.ss.android.ugc.trill`）和抖音（`com.ss.android.ugc.aweme`）的视频评论框里，回车会点评论旁的发送按钮（发送 / 发布评论 / Post comment，或输入框右侧的箭头），不会插入换行。TikTok Tako（应用里的 AI 对话）也一样：回车点输入框右下角的圆形向上箭头，不会在草稿里换行。长按回车仍然换行。更新后如果无障碍里原来已经开过「Fcitx5 智能回车」，关掉再开一次，系统才会允许点这个箭头。
 - 诊断模式默认关闭。打开后，找不到发送按钮时会把按钮标签写到 `Download/fcitx5-smart-enter-dump-*.txt`。
 
 隐私：应用没有 `INTERNET` 权限。无障碍辅助只在按下回车时动作，不保存任何内容。诊断记录只含按钮标签，且默认关闭。
@@ -24,6 +25,7 @@ This is a personal fork of [fcitx5-android](https://github.com/fcitx5-android/fc
 - Turn on "Fcitx5 Smart Enter" in Android accessibility settings. On Android 13 and later, if the switch is unavailable, allow restricted settings on the app info page.
 - Long-press Enter to insert a newline.
 - In the X app, a reply is sent with the Reply/Post button (回复 / 发布) in the composer toolbar. Smart Enter does not open the post's overflow menu.
+- In a TikTok (`com.zhiliaoapp.musically`, `com.ss.android.ugc.trill`) or Douyin (`com.ss.android.ugc.aweme`) video comment box, Enter clicks the comment's send control (Post comment / 发送 / 发布评论, or the arrow at the right of the field) instead of inserting a newline. The same applies to TikTok Tako, the in-app AI chat: Enter taps the round up-arrow at the bottom-right of the composer. Long-press Enter still inserts a newline. If "Fcitx5 Smart Enter" was already on in accessibility settings, turn it off and on once after updating so the system allows that tap.
 - Diagnostic mode is off by default. When it is on and no send button is found, button labels are written to `Download/fcitx5-smart-enter-dump-*.txt`.
 
 Privacy: the app has no `INTERNET` permission. The accessibility helper acts only when Enter is pressed and stores nothing. The diagnostic dump records button labels only and is off by default.

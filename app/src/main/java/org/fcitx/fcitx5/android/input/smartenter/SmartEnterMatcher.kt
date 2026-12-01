@@ -68,6 +68,39 @@ internal object SmartEnterMatcher {
         "tweet_box",
     )
 
+    /**
+     * Official TikTok and Douyin packages. `musically` and `trill` are TikTok; `aweme` is Douyin.
+     * All three open a multiline comment field under a video, so Android sets
+     * [android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION] and Enter inserts a newline.
+     * The comment is posted by a separate control: "Post comment" / "发送" / "发布评论", or an
+     * unlabeled arrow at the right of the field. Resource ids are obfuscated and change every
+     * release, so they are not listed here.
+     */
+    const val TIKTOK = "com.zhiliaoapp.musically"
+    const val TIKTOK_TRILL = "com.ss.android.ugc.trill"
+    const val DOUYIN = "com.ss.android.ugc.aweme"
+
+    val TIKTOK_PACKAGES = listOf(TIKTOK, TIKTOK_TRILL, DOUYIN)
+
+    /** Package list shipped with smart-enter-v2.1, before TikTok and Douyin were added. */
+    const val LEGACY_V21_PACKAGES =
+        "com.twitter.android, com.instagram.android, jp.naver.line.android, com.kakao.talk"
+
+    const val DEFAULT_PACKAGES =
+        LEGACY_V21_PACKAGES + ", " + TIKTOK + ", " + TIKTOK_TRILL + ", " + DOUYIN
+
+    /**
+     * The whole label of the control that posts a video comment, after [norm].
+     * The video's comment button ("Read or add comments", "评论 12") is not a send control.
+     */
+    val TIKTOK_SEND_LABELS = listOf(
+        "send", "post", "post comment", "send comment",
+        "发送", "发布", "傳送", "發佈", "发送评论", "发布评论", "發送評論", "發布評論",
+        "发表", "發表", "发表评论", "發表評論",
+        "送信", "投稿", "コメントを送信",
+        "전송", "게시", "댓글 게시",
+    )
+
     private val BLOCK_ID_TOKENS = setOf(
         "overflow", "curation", "caret", "bookmark", "retweet", "grok"
     )
@@ -130,5 +163,120 @@ internal object SmartEnterMatcher {
                 normalized.contains(w)
             }
         }
+    }
+
+    fun isTikTokFamily(packageName: String): Boolean = packageName in TIKTOK_PACKAGES
+
+    fun isTikTokSendLabel(normalized: String): Boolean =
+        normalized.isNotEmpty() && normalized.length <= 24 && normalized in TIKTOK_SEND_LABELS
+
+    /**
+     * Some TikTok builds expose the send arrow's content description as an unresolved
+     * resource id, for example "@2131953937". That is not a mention button.
+     */
+    fun isUnresolvedResourceDesc(normalized: String): Boolean =
+        normalized.length > 1 && normalized[0] == '@' && normalized.drop(1).all { it.isDigit() }
+
+    fun parsePackageList(raw: String): List<String> =
+        raw.split(',', ';', ' ', '\n', '\t', '，')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    /**
+     * Upgrade a saved package list from smart-enter-v2.1.
+     * The v2.1 default, and a list that still contains every v2.1 default package, gains
+     * TikTok and Douyin. A list that dropped one of those packages is left alone.
+     */
+    fun upgradePackageList(raw: String, legacyDefault: String, currentDefault: String): String {
+        val stored = parsePackageList(raw)
+        val legacy = parsePackageList(legacyDefault)
+        if (stored.size == legacy.size && stored.toSet() == legacy.toSet()) return currentDefault
+        val additions = TIKTOK_PACKAGES.filter { it !in stored }
+        if (legacy.isNotEmpty() && legacy.all { it in stored } && additions.isNotEmpty()) {
+            return (stored + additions).joinToString(", ")
+        }
+        return raw
+    }
+
+    /**
+     * How far from the focused field a weak match may sit.
+     * TikTok's comment send control is on the input row. A tall caption field must not treat
+     * the video-upload Post button, which is far above that field, as nearby.
+     */
+    fun verticalBand(packageName: String, fieldHeight: Int): Int {
+        val height = fieldHeight.coerceAtLeast(0)
+        return if (isTikTokFamily(packageName)) minOf(maxOf(height, 48), 240)
+        else maxOf(height, 160)
+    }
+
+    data class SlotRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width: Int get() = right - left
+        val height: Int get() = bottom - top
+        val centerX: Int get() = (left + right) / 2
+        val centerY: Int get() = (top + bottom) / 2
+        fun isEmpty(): Boolean = width <= 0 || height <= 0
+    }
+
+    /**
+     * True when [button] overlaps [field] vertically, or sits within [margin] px of it.
+     */
+    fun isVerticallyNear(button: SlotRect, field: SlotRect, margin: Int = 140): Boolean {
+        if (button.isEmpty() || field.isEmpty()) return false
+        return button.bottom >= field.top - margin && button.top <= field.bottom + margin
+    }
+
+    /**
+     * TikTok / Douyin send control at the right of a composer.
+     *
+     * A video comment button sits on the input row, often overlapping the field's right edge.
+     * TikTok Tako's round up-arrow sits in the footer *under* the text, so it can be well below
+     * a short EditText. Anything above the field (the video-upload Post button) is rejected.
+     * The add (+) button is on the left and is rejected by the right-edge test.
+     */
+    fun isTikTokSendColumn(button: SlotRect, field: SlotRect): Boolean {
+        if (button.isEmpty() || field.isEmpty()) return false
+        val w = button.width
+        val h = button.height
+        if (w !in 32..400 || h !in 32..240) return false
+        // a short "发送" label is wider than it is tall; a full-width bar is not
+        if (w > h * 6) return false
+        if (button.centerX <= field.centerX) return false
+        if (button.bottom < field.top - 48) return false
+        if (button.top > field.bottom + 720) return false
+        return button.left >= field.right - maxOf(w * 2, 180)
+    }
+
+    /** @see isTikTokSendColumn */
+    fun isBesideSendSlot(button: SlotRect, field: SlotRect): Boolean =
+        isTikTokSendColumn(button, field)
+
+    private val ARROW_ONLY_DESCS = listOf(
+        "up", "arrow", "arrow up", "up arrow", "send arrow",
+        "向上", "上箭头", "向上箭头", "箭头",
+    )
+
+    /** Empty, an unresolved "@2131…" id, or a description that only names the arrow glyph. */
+    fun isIgnorableIconDesc(normalized: String): Boolean =
+        normalized.isEmpty() ||
+            isUnresolvedResourceDesc(normalized) ||
+            normalized in ARROW_ONLY_DESCS
+
+    private val UNLABELED_HINT_BLOCK = listOf(
+        "search", "搜索", "搜尋",
+        "describe", "description", "caption",
+        "描述", "标题", "標題", "简介", "簡介",
+        "bio", "nickname", "昵称", "暱稱",
+        "password", "密码", "密碼", "email", "邮箱", "郵箱",
+    )
+
+    /**
+     * The unlabeled arrow is only for a comment or chat field. Search, caption, and bio hints
+     * keep a normal newline, because those screens also have icons on the right of the field.
+     */
+    fun allowUnlabeledSend(hint: CharSequence?): Boolean {
+        val h = norm(hint)
+        if (h.isEmpty()) return true
+        return UNLABELED_HINT_BLOCK.none { h.contains(it) }
     }
 }
