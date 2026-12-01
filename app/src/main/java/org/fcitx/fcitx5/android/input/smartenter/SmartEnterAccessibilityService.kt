@@ -5,7 +5,9 @@
 package org.fcitx.fcitx5.android.input.smartenter
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
@@ -48,7 +50,8 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         private const val MAX_NODES = 3000
 
         private val TIKTOK_RULE = AppRule(
-            labels = listOf("send", "post", "post comment", "发送", "发布", "傳送", "發佈", "送信", "投稿", "전송", "게시"),
+            labels = SmartEnterMatcher.TIKTOK_SEND_LABELS,
+            // the arrow at the right of the comment field often has no text
             unlabeledRightmost = true
         )
 
@@ -80,9 +83,9 @@ class SmartEnterAccessibilityService : AccessibilityService() {
             "com.openai.chatgpt" to AppRule(
                 labels = listOf("send prompt", "send message", "send", "发送提示", "发送消息", "发送", "傳送")
             ),
-            "com.zhiliaoapp.musically" to TIKTOK_RULE,
-            "com.ss.android.ugc.trill" to TIKTOK_RULE,
-            "com.ss.android.ugc.aweme" to TIKTOK_RULE,
+            SmartEnterMatcher.TIKTOK to TIKTOK_RULE,
+            SmartEnterMatcher.TIKTOK_TRILL to TIKTOK_RULE,
+            SmartEnterMatcher.DOUYIN to TIKTOK_RULE,
         )
 
         // view id tokens, eg. "send_button", "btnSend", "chat_send"; but not "sender_name"
@@ -115,7 +118,8 @@ class SmartEnterAccessibilityService : AccessibilityService() {
 
         private fun isImageOrButton(node: AccessibilityNodeInfo): Boolean {
             val cls = node.className?.toString() ?: return false
-            return cls.contains("Image") || cls.contains("Button")
+            // TikTok's send arrow is a TuxIconView. The class name contains "Icon", not "Image".
+            return cls.contains("Image") || cls.contains("Button") || cls.contains("Icon")
         }
     }
 
@@ -202,9 +206,10 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         val root: AccessibilityNodeInfo,
         val focused: AccessibilityNodeInfo?,
         val focusRect: Rect,
+        val editorHint: String?,
     ) {
         val hasFocus = focused != null && !focusRect.isEmpty
-        val band = maxOf(focusRect.height(), 160)
+        val band = SmartEnterMatcher.verticalBand(packageName, focusRect.height())
     }
 
     /**
@@ -246,6 +251,16 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         if (isAncestorOrSelf(target, ctx.focused)) return null
         val r = Rect().also { target.getBoundsInScreen(it) }
         if (r.isEmpty) return null
+        if (ctx.hasFocus && SmartEnterMatcher.isTikTokFamily(ctx.packageName)) {
+            // Comment send and Tako's up-arrow are at the right of the composer, never the
+            // upload "Post" / "发布" header. A clickable parent the size of the whole composer
+            // fails this test; the icon itself is tapped with a gesture instead.
+            val near = SmartEnterMatcher.isTikTokSendColumn(
+                SmartEnterMatcher.SlotRect(r.left, r.top, r.right, r.bottom),
+                fieldSlot(ctx)
+            )
+            if (!near) return null
+        }
         var bonus = 0
         if (ctx.hasFocus) {
             val fr = ctx.focusRect
@@ -271,12 +286,61 @@ class SmartEnterAccessibilityService : AccessibilityService() {
     private fun click(target: AccessibilityNodeInfo): Result? =
         if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) Result.Clicked(describe(target)) else null
 
+    /**
+     * Tap the center of [node]. Used when the send icon is not itself clickable and its clickable
+     * parent also contains the text field (TikTok Tako's round up-arrow).
+     */
+    private fun gestureClick(node: AccessibilityNodeInfo): Result? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        if (r.isEmpty) return null
+        val x = r.centerX().toFloat()
+        val y = r.centerY().toFloat()
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 1f, y)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 60)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return if (dispatchGesture(gesture, null, null)) Result.Clicked(describe(node)) else null
+    }
+
+    private class Aim {
+        var node: AccessibilityNodeInfo? = null
+        var right: Int = Int.MIN_VALUE
+    }
+
+    private fun fieldSlot(ctx: Ctx) = SmartEnterMatcher.SlotRect(
+        ctx.focusRect.left, ctx.focusRect.top, ctx.focusRect.right, ctx.focusRect.bottom
+    )
+
+    /**
+     * Tako's up-arrow is often not clickable itself; its clickable parent is the composer,
+     * which also contains the text field, so [checkCandidate] rejects it. Remember the icon
+     * and tap its center.
+     */
+    private fun noteTikTokGesture(ctx: Ctx, aim: Aim, node: AccessibilityNodeInfo) {
+        if (!SmartEnterMatcher.isTikTokFamily(ctx.packageName) || !ctx.hasFocus) return
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        val button = SmartEnterMatcher.SlotRect(r.left, r.top, r.right, r.bottom)
+        if (!SmartEnterMatcher.isTikTokSendColumn(button, fieldSlot(ctx))) return
+        if (r.right > aim.right) {
+            aim.right = r.right
+            aim.node = node
+        }
+    }
+
     /** step 1: per-app rules, using direct (uncached) queries on the app side */
-    private fun tryRule(ctx: Ctx, rule: AppRule, packageName: String): Result? {
+    private fun tryRule(ctx: Ctx, rule: AppRule, packageName: String, aim: Aim): Result? {
         var best: AccessibilityNodeInfo? = null
         var bestScore = Int.MIN_VALUE
         fun consider(node: AccessibilityNodeInfo, base: Int, strong: Boolean) {
-            val (target, bonus) = checkCandidate(ctx, node, strong) ?: return
+            val checked = checkCandidate(ctx, node, strong)
+            if (checked == null) {
+                noteTikTokGesture(ctx, aim, node)
+                return
+            }
+            val (target, bonus) = checked
             if (base + bonus > bestScore) {
                 bestScore = base + bonus
                 best = target
@@ -288,16 +352,20 @@ class SmartEnterAccessibilityService : AccessibilityService() {
             runCatching { ctx.root.findAccessibilityNodeInfosByViewId("$packageName:id/$id") }
                 .getOrNull()?.forEach { consider(it, 400, strong = true) }
         }
+        // X's Reply/Post button is in the toolbar above the field, so that label is a strong
+        // match. TikTok's "Post" / "发布" must stay on the comment row: the same word is the
+        // video-upload button, and a strong match would publish the video from the caption field.
+        val labelIsStrong = !SmartEnterMatcher.isTikTokFamily(packageName)
         rule.labels.forEach { label ->
             runCatching { ctx.root.findAccessibilityNodeInfosByText(label) }.getOrNull()?.forEach { n ->
                 if (n.isEditable) return@forEach
-                val desc = SmartEnterMatcher.norm(n.contentDescription)
+                val rawDesc = SmartEnterMatcher.norm(n.contentDescription)
+                val desc = if (SmartEnterMatcher.isUnresolvedResourceDesc(rawDesc)) "" else rawDesc
                 val textFull = SmartEnterMatcher.norm(n.text)
                 if (containsAny(desc, NEGATIVE_PARTS) || containsAny(textFull, NEGATIVE_PARTS)) return@forEach
                 val text = textFull.takeIf { it.length <= 16 } ?: ""
                 if (desc == label || text == label) {
-                    // an exact per-app label is the send control even when it sits above the field
-                    consider(n, 150, strong = true)
+                    consider(n, 150, strong = labelIsStrong)
                 }
             }
         }
@@ -305,7 +373,7 @@ class SmartEnterAccessibilityService : AccessibilityService() {
     }
 
     /** step 2: generic heuristic over the whole window */
-    private fun tryGeneric(ctx: Ctx, rule: AppRule?): Result? {
+    private fun tryGeneric(ctx: Ctx, rule: AppRule?, aim: Aim): Result? {
         var best: AccessibilityNodeInfo? = null
         var bestScore = 0
         // for apps with unlabeled send icons: rightmost image button in the input row
@@ -323,15 +391,23 @@ class SmartEnterAccessibilityService : AccessibilityService() {
             if (!node.isVisibleToUser || node.isEditable) continue
             if (SmartEnterMatcher.isBlocked(ctx.packageName, node.viewIdResourceName)) continue
             val text = SmartEnterMatcher.norm(node.text)
-            val desc = SmartEnterMatcher.norm(node.contentDescription)
+            val rawDesc = SmartEnterMatcher.norm(node.contentDescription)
+            // "@2131953937" is an unresolved resource id on the send arrow, not the @ button.
+            val desc = if (SmartEnterMatcher.isUnresolvedResourceDesc(rawDesc)) "" else rawDesc
             val tokens = idTokens(idEntry(node))
             if (containsAny(text, NEGATIVE_PARTS) || containsAny(desc, NEGATIVE_PARTS)) continue
             if (tokens.any { it in NEGATIVE_ID_TOKENS }) continue
             // button labels are short; long texts are most likely chat messages
             val label = if (text.length <= 16) text else ""
+            val tiktok = SmartEnterMatcher.isTikTokFamily(ctx.packageName)
             val known = SmartEnterMatcher.isKnownSendId(ctx.packageName, node.viewIdResourceName)
-            val exactPost = SmartEnterMatcher.isExactPostLabel(label) ||
-                SmartEnterMatcher.isExactPostLabel(desc)
+            // "回复" / "评论" are exact post labels in other apps (X's Reply button). On TikTok
+            // those words are the comment row, not the control that posts the comment.
+            val exactPost = if (tiktok) {
+                SmartEnterMatcher.isTikTokSendLabel(label) || SmartEnterMatcher.isTikTokSendLabel(desc)
+            } else {
+                SmartEnterMatcher.isExactPostLabel(label) || SmartEnterMatcher.isExactPostLabel(desc)
+            }
             val sendPhrase = SmartEnterMatcher.matchesSendPhrase(label) ||
                 SmartEnterMatcher.matchesSendPhrase(desc)
             var score = 0
@@ -343,23 +419,39 @@ class SmartEnterAccessibilityService : AccessibilityService() {
             // words ("More options for this post", "2条回复") is not a send button.
             if (score == 0 && exactPost) score += 40
             if (score == 0) {
-                if (rule?.unlabeledRightmost == true && ctx.hasFocus && text.isEmpty() && desc.isEmpty() &&
-                    isImageOrButton(node) && hasClickAction(node) && node.isEnabled &&
+                val iconDesc = SmartEnterMatcher.isIgnorableIconDesc(desc)
+                if (rule?.unlabeledRightmost == true &&
+                    SmartEnterMatcher.allowUnlabeledSend(ctx.editorHint) &&
+                    ctx.hasFocus && text.isEmpty() && iconDesc && node.isEnabled &&
                     !SmartEnterMatcher.isBlocked(ctx.packageName, node.viewIdResourceName)
                 ) {
-                    val r = Rect().also { node.getBoundsInScreen(it) }
-                    val fr = ctx.focusRect
-                    if (abs(r.centerY() - fr.centerY()) <= ctx.band && r.left >= fr.right - r.width() &&
-                        r.right > rightmostX && !isAncestorOrSelf(node, ctx.focused)
+                    val icon = Rect().also { node.getBoundsInScreen(it) }
+                    val slot = SmartEnterMatcher.SlotRect(icon.left, icon.top, icon.right, icon.bottom)
+                    if (SmartEnterMatcher.isBesideSendSlot(slot, fieldSlot(ctx)) &&
+                        icon.right > rightmostX && !isAncestorOrSelf(node, ctx.focused)
                     ) {
-                        rightmostX = r.right
-                        rightmost = node
+                        noteTikTokGesture(ctx, aim, node)
+                        val clickable = clickableTarget(node)
+                        if (clickable != null && !isAncestorOrSelf(clickable, ctx.focused) &&
+                            clickable.isEnabled
+                        ) {
+                            rightmostX = icon.right
+                            rightmost = clickable
+                        }
                     }
                 }
                 continue
             }
-            val (target, bonus) = checkCandidate(ctx, node, strong = known || exactPost || sendPhrase)
-                ?: continue
+            // TikTok matches have to sit on the composer row (see checkCandidate). A strong match
+            // would be allowed to sit in a toolbar and would hit the video-upload button.
+            val checked = checkCandidate(
+                ctx, node, strong = !tiktok && (known || exactPost || sendPhrase)
+            )
+            if (checked == null) {
+                noteTikTokGesture(ctx, aim, node)
+                continue
+            }
+            val (target, bonus) = checked
             score += bonus
             if (score > bestScore) {
                 bestScore = score
@@ -375,7 +467,11 @@ class SmartEnterAccessibilityService : AccessibilityService() {
      * Find and click the most likely "send" button in the window of [packageName].
      * @param diagnostic whether to build a dump of button-like nodes when nothing is found
      */
-    fun clickSendButton(packageName: String, diagnostic: Boolean = false): Result {
+    fun clickSendButton(
+        packageName: String,
+        diagnostic: Boolean = false,
+        editorHint: CharSequence? = null
+    ): Result {
         // make sure we don't look at a stale node cache (eg. a send button that was disabled
         // before the user typed, or didn't exist yet)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -385,10 +481,12 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         root.refresh()
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.also { it.refresh() }
         val focusRect = Rect().also { r -> focused?.getBoundsInScreen(r) }
-        val ctx = Ctx(packageName, root, focused, focusRect)
+        val ctx = Ctx(packageName, root, focused, focusRect, editorHint?.toString())
+        val aim = Aim()
         val rule = RULES[packageName]
-        rule?.let { tryRule(ctx, it, packageName) }?.let { return it }
-        tryGeneric(ctx, rule)?.let { return it }
+        rule?.let { tryRule(ctx, it, packageName, aim) }?.let { return it }
+        tryGeneric(ctx, rule, aim)?.let { return it }
+        aim.node?.let { gestureClick(it) }?.let { return it }
         return Result.NotFound(if (diagnostic) dump(ctx, packageName) else null)
     }
 

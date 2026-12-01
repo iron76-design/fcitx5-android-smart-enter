@@ -421,11 +421,12 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             fallback()
             return true
         }
+        val editorHint = info.hintText
         // ignore repeated presses while the previous one is still being processed
         if (smartEnterJob?.isActive == true) return true
         smartEnterJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.Default) {
-                runCatching { a11y.clickSendButton(pkg, diagnostic) }
+                runCatching { a11y.clickSendButton(pkg, diagnostic, editorHint) }
                     .getOrDefault(SmartEnterAccessibilityService.Result.NotFound(null))
             }
             when (result) {

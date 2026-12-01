@@ -326,7 +326,7 @@
     <string name="smart_enter_listed_apps">On for listed apps</string>
     <string name="smart_enter_all_apps">On for all apps</string>
     <string name="smart_enter_packages">Smart Enter apps</string>
-    <string name="smart_enter_packages_hint">Package names separated by commas. Default: X, Instagram, LINE, KakaoTalk</string>
+    <string name="smart_enter_packages_hint">Package names separated by commas. Default: X, Instagram, LINE, KakaoTalk, TikTok, Douyin</string>
     <string name="smart_enter_accessibility">Smart Enter: auto-click send button</string>
     <string name="smart_enter_accessibility_summary">Many chat apps ignore the keyboard\'s send action. Enable \"Fcitx5 Smart Enter\" in Accessibility settings, so pressing Enter clicks the app\'s send button. It only acts when you press Enter in a Smart Enter app and does not collect any data. Long press Enter to insert a newline. Tap to open Accessibility settings.</string>
     <string name="smart_enter_accessibility_label">Fcitx5 Smart Enter</string>

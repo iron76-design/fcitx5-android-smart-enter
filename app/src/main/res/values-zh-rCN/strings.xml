@@ -326,7 +326,7 @@
     <string name="smart_enter_listed_apps">仅对列表中的应用开启</string>
     <string name="smart_enter_all_apps">对所有应用开启</string>
     <string name="smart_enter_packages">智能回车应用列表</string>
-    <string name="smart_enter_packages_hint">应用包名，用逗号分隔。默认：X、Instagram、LINE、KakaoTalk</string>
+    <string name="smart_enter_packages_hint">应用包名，用逗号分隔。默认：X、Instagram、LINE、KakaoTalk、TikTok、抖音</string>
     <string name="smart_enter_accessibility">智能回车：自动点击发送按钮</string>
     <string name="smart_enter_accessibility_summary">很多聊天应用不理会键盘的“发送”动作。在无障碍设置中开启“Fcitx5 智能回车”后，按回车会自动点击应用里的发送按钮。它只在你于智能回车应用中按回车时才工作，不收集任何数据。长按回车可换行。点击打开无障碍设置。</string>
     <string name="smart_enter_accessibility_label">Fcitx5 智能回车</string>

@@ -105,4 +105,94 @@ class SmartEnterMatcherTest {
             SmartEnterMatcher.idTokens("tweet_curation_action")
         )
     }
+
+    @Test
+    fun tiktokCommentLabelsAreSendLabels() {
+        listOf(
+            "send", "post", "post comment", "send comment",
+            "发送", "发布", "发布评论", "发送评论", "發表評論",
+        ).forEach {
+            assertTrue(it, SmartEnterMatcher.isTikTokSendLabel(SmartEnterMatcher.norm(it)))
+        }
+        listOf(
+            "read or add comments. 4,182 comments",
+            "2条回复",
+            "评论 12",
+            "more options for this post",
+            "回复",
+            "评论",
+        ).forEach {
+            assertFalse(it, SmartEnterMatcher.isTikTokSendLabel(SmartEnterMatcher.norm(it)))
+        }
+    }
+
+    @Test
+    fun unresolvedResourceDescriptionIsNotAMention() {
+        assertTrue(SmartEnterMatcher.isUnresolvedResourceDesc("@2131953937"))
+        assertFalse(SmartEnterMatcher.isUnresolvedResourceDesc("@user"))
+        assertFalse(SmartEnterMatcher.isUnresolvedResourceDesc("post comment"))
+        assertFalse(SmartEnterMatcher.isUnresolvedResourceDesc("@"))
+    }
+
+    @Test
+    fun legacyPackageListGainsTikTokAndDouyin() {
+        val legacy = SmartEnterMatcher.LEGACY_V21_PACKAGES
+        val current = SmartEnterMatcher.DEFAULT_PACKAGES
+        assertEquals(current, SmartEnterMatcher.upgradePackageList(legacy, legacy, current))
+        val withExtra = "$legacy, com.example.chat"
+        val upgraded = SmartEnterMatcher.upgradePackageList(withExtra, legacy, current)
+        val packages = SmartEnterMatcher.parsePackageList(upgraded).toSet()
+        assertTrue(packages.containsAll(SmartEnterMatcher.TIKTOK_PACKAGES))
+        assertTrue(packages.contains("com.example.chat"))
+        assertTrue(packages.contains("com.twitter.android"))
+        // a custom list that dropped one stock app is not rewritten
+        val custom = "com.twitter.android, com.instagram.android"
+        assertEquals(custom, SmartEnterMatcher.upgradePackageList(custom, legacy, current))
+        assertEquals(current, SmartEnterMatcher.upgradePackageList(current, legacy, current))
+    }
+
+    @Test
+    fun tiktokSendArrowSitsOnTheRightOfTheCommentField() {
+        val field = SmartEnterMatcher.SlotRect(0, 1800, 1080, 1960)
+        val overlaidArrow = SmartEnterMatcher.SlotRect(960, 1810, 1040, 1950)
+        val emojiFurtherLeft = SmartEnterMatcher.SlotRect(800, 1810, 880, 1950)
+        val uploadHeader = SmartEnterMatcher.SlotRect(900, 80, 1040, 200)
+        val oneRowBelow = SmartEnterMatcher.SlotRect(960, 2080, 1040, 2160)
+        val farBelow = SmartEnterMatcher.SlotRect(960, 2800, 1040, 2880)
+        val addButton = SmartEnterMatcher.SlotRect(48, 1400, 160, 1560)
+        val takoArrow = SmartEnterMatcher.SlotRect(820, 1400, 980, 1560)
+        val takoText = SmartEnterMatcher.SlotRect(48, 900, 900, 1000)
+        assertTrue(SmartEnterMatcher.isBesideSendSlot(overlaidArrow, field))
+        assertTrue(SmartEnterMatcher.isBesideSendSlot(oneRowBelow, field))
+        assertTrue(SmartEnterMatcher.isTikTokSendColumn(takoArrow, takoText))
+        assertFalse(SmartEnterMatcher.isTikTokSendColumn(addButton, takoText))
+        assertFalse(SmartEnterMatcher.isBesideSendSlot(emojiFurtherLeft, field))
+        assertFalse(SmartEnterMatcher.isBesideSendSlot(uploadHeader, field))
+        assertFalse(SmartEnterMatcher.isBesideSendSlot(farBelow, field))
+        assertTrue(SmartEnterMatcher.isVerticallyNear(overlaidArrow, field))
+        assertFalse(SmartEnterMatcher.isVerticallyNear(uploadHeader, field))
+        assertTrue(SmartEnterMatcher.isIgnorableIconDesc(""))
+        assertTrue(SmartEnterMatcher.isIgnorableIconDesc("@2131953937"))
+        assertTrue(SmartEnterMatcher.isIgnorableIconDesc("向上箭头"))
+        assertFalse(SmartEnterMatcher.isIgnorableIconDesc("发送"))
+    }
+
+    @Test
+    fun captionHintDoesNotUseTheUnlabeledArrow() {
+        assertTrue(SmartEnterMatcher.allowUnlabeledSend("Add comment..."))
+        assertTrue(SmartEnterMatcher.allowUnlabeledSend("添加评论..."))
+        assertTrue(SmartEnterMatcher.allowUnlabeledSend("善语结善缘，恶言伤人心"))
+        assertTrue(SmartEnterMatcher.allowUnlabeledSend(null))
+        assertFalse(SmartEnterMatcher.allowUnlabeledSend("Describe your video"))
+        assertFalse(SmartEnterMatcher.allowUnlabeledSend("添加作品描述"))
+        assertFalse(SmartEnterMatcher.allowUnlabeledSend("搜索"))
+    }
+
+    @Test
+    fun tiktokVerticalBandStaysOnTheInputRow() {
+        assertEquals(240, SmartEnterMatcher.verticalBand(SmartEnterMatcher.TIKTOK, 800))
+        assertEquals(120, SmartEnterMatcher.verticalBand(SmartEnterMatcher.DOUYIN, 120))
+        assertEquals(400, SmartEnterMatcher.verticalBand(SmartEnterMatcher.TWITTER, 400))
+        assertEquals(160, SmartEnterMatcher.verticalBand(SmartEnterMatcher.TWITTER, 40))
+    }
 }
