@@ -17,14 +17,14 @@ object Versions {
     const val defaultBuildTools = "36.1.0"
 
     // NOTE: increase this value to bump version code.
-    // versionCode is baseVersionCode * 10 + abi id (arm64-v8a is 2), so 15 ships as 152
-    // and installs over smart-enter-v2.2's arm64 build (142).
-    const val baseVersionCode = 15
+    // versionCode is baseVersionCode * 10 + abi id (arm64-v8a is 2), so 16 ships as 162
+    // and installs over smart-enter-v2.3's arm64 build (152).
+    const val baseVersionCode = 16
     // CMake project() VERSION. Must stay numeric (major.minor.patch).
     const val baseVersionName = "0.1.3"
     // Android versionName for this fork. Not derived from git describe, which still
     // reports the smart-enter-v2 tag until a new tag exists.
-    const val appVersionName = "smart-enter-v2.3"
+    const val appVersionName = "smart-enter-v2.4"
 
     val supportedABIs = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
     const val fallbackABI = "arm64-v8a"
