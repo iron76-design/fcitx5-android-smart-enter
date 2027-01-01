@@ -188,6 +188,53 @@ class SmartEnterMatcherTest {
         assertFalse(SmartEnterMatcher.allowUnlabeledSend("搜索"))
     }
 
+
+    @Test
+    fun grokChatSendArrowIsRecognisedOnlyAtTheRightOfTheComposer() {
+        // bounds approximated from the Grok chat screenshot (window about 690 px wide)
+        val window = SmartEnterMatcher.SlotRect(0, 0, 690, 1500)
+        val field = SmartEnterMatcher.SlotRect(60, 690, 640, 800)
+        val sendArrow = SmartEnterMatcher.SlotRect(598, 838, 662, 902)
+        val mic = SmartEnterMatcher.SlotRect(520, 840, 575, 900)
+        val plus = SmartEnterMatcher.SlotRect(40, 840, 100, 900)
+        val history = SmartEnterMatcher.SlotRect(520, 110, 575, 165)
+        assertTrue(SmartEnterMatcher.isGrokSendArrow(sendArrow, field, window))
+        assertFalse(SmartEnterMatcher.isGrokSendArrow(mic, field, window))
+        assertFalse(SmartEnterMatcher.isGrokSendArrow(plus, field, window))
+        assertFalse(SmartEnterMatcher.isGrokSendArrow(history, field, window))
+        // the whole composer card is not a send button
+        assertFalse(SmartEnterMatcher.isGrokSendArrow(
+            SmartEnterMatcher.SlotRect(20, 670, 675, 920), field, window))
+    }
+
+    @Test
+    fun grokScreenNeedsTheCenteredTopBarTitle() {
+        val window = SmartEnterMatcher.SlotRect(0, 0, 690, 1500)
+        assertTrue(SmartEnterMatcher.isGrokScreenTitle("Grok", null))
+        assertTrue(SmartEnterMatcher.isGrokScreenTitle(null, "Grok"))
+        assertFalse(SmartEnterMatcher.isGrokScreenTitle("试用 Grok Bot", null))
+        assertFalse(SmartEnterMatcher.isGrokScreenTitle("回复", null))
+        assertTrue(SmartEnterMatcher.isGrokTitlePosition(
+            SmartEnterMatcher.SlotRect(310, 115, 380, 160), window))
+        // a "Grok" label on a post action row or off to one side is not the screen title
+        assertFalse(SmartEnterMatcher.isGrokTitlePosition(
+            SmartEnterMatcher.SlotRect(310, 900, 380, 945), window))
+        assertFalse(SmartEnterMatcher.isGrokTitlePosition(
+            SmartEnterMatcher.SlotRect(40, 115, 110, 160), window))
+    }
+
+    @Test
+    fun grokSendArrowLabelsRejectMicrophoneAndModeControls() {
+        assertTrue(SmartEnterMatcher.isGrokSendArrowLabel(null, null))
+        assertTrue(SmartEnterMatcher.isGrokSendArrowLabel(null, "Send"))
+        assertTrue(SmartEnterMatcher.isGrokSendArrowLabel(null, "发送"))
+        assertFalse(SmartEnterMatcher.isGrokSendArrowLabel(null, "Voice input"))
+        assertFalse(SmartEnterMatcher.isGrokSendArrowLabel("自动", null))
+        assertFalse(SmartEnterMatcher.isGrokSendArrowLabel(null, "Stop"))
+        assertTrue(SmartEnterMatcher.isGrokAnalyseId("com.twitter.android:id/tweet_grok_analyse_post"))
+        assertFalse(SmartEnterMatcher.isGrokAnalyseId("com.twitter.android:id/grok_send_button"))
+    }
+
     @Test
     fun twitterInlineReplyFooterAndExpandedToolbarAreSupported() {
         val window = SmartEnterMatcher.SlotRect(0, 0, 690, 970)
