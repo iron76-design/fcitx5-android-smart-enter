@@ -269,29 +269,18 @@ internal object SmartEnterMatcher {
             container.height <= field.height + window.width * 3 / 4
 
 
-    /**
-     * X's Grok chat shows the title "Grok" centered in the top bar. Only that screen may use the
-     * Grok send-arrow lookup; the inline reply composer under a post never has this title, so it
-     * keeps the v2.3 Reply-button matching and the "not sent" hint.
-     */
-    fun isGrokScreenTitle(text: CharSequence?, desc: CharSequence?): Boolean =
-        norm(text) == "grok" || norm(desc) == "grok"
-
-    /** The title sits in the top bar and is centered horizontally. */
-    fun isGrokTitlePosition(title: SlotRect, window: SlotRect): Boolean {
-        if (title.isEmpty() || window.isEmpty()) return false
-        if (title.top < window.top || title.bottom > window.top + window.height / 6) return false
-        val mid = window.left + window.width / 2
-        return kotlin.math.abs(title.centerX - mid) <= window.width / 6
-    }
+    /** Exact id entry (after ":id/") of an X overflow, engagement or inline-reply starter. */
+    fun isTwitterBlockedEntry(entry: String): Boolean = entry.isNotEmpty() && entry in TWITTER_BLOCK_IDS
 
     /**
-     * The round up-arrow at the right end of the Grok composer footer, under the text.
-     * It must be compact, hug the right edge of the window, and sit on or just below the
-     * focused field. The microphone is one slot to the left, the "+" and mode chip are on the
-     * left, and the history / settings icons are in the top bar.
+     * A compact send or arrow control at the right of the focused input, such as the round
+     * up-arrow at the right end of the Grok composer footer, under the text.
+     * It must be compact, hug the right edge of the window, and sit on, beside, or just below the
+     * focused field. It does not depend on any screen title.
+     * The microphone is one slot to the left, the "+" and mode chip are on the left, and the
+     * history / settings icons are in the top bar.
      */
-    fun isGrokSendArrow(button: SlotRect, field: SlotRect, window: SlotRect): Boolean {
+    fun isRightSideSendControl(button: SlotRect, field: SlotRect, window: SlotRect): Boolean {
         if (button.isEmpty() || field.isEmpty() || window.isEmpty()) return false
         val w = window.width
         if (button.left < window.left || button.right > window.right ||
@@ -316,18 +305,31 @@ internal object SmartEnterMatcher {
         "历史", "设置", "更多", "停止", "关闭", "返回",
     )
 
+    private val RIGHT_SIDE_NON_SEND_WORDS = GROK_NON_SEND_WORDS + listOf(
+        "reply", "回复", "回覆", "返信", "답글", "post", "发布", "發佈",
+        "overflow", "options", "scroll", "expand", "collapse", "向下", "展开", "收起",
+        "plus", "add", "添加", "新增", "share", "分享", "like", "喜欢",
+    )
+
     /**
-     * Labels of the Grok send arrow: none, an arrow glyph, or send wording.
-     * The microphone, attachment, mode and stop controls are rejected by their labels.
+     * Labels accepted for the send / arrow control at the right of the input: none, an arrow
+     * glyph, or send wording. The microphone, attachment, plus, mode, stop, Reply / 回复 and
+     * overflow controls are rejected by their labels, so the inline reply composer never
+     * reaches this fallback with its own Reply button or the post overflow.
      */
-    fun isGrokSendArrowLabel(text: CharSequence?, desc: CharSequence?): Boolean {
+    fun isRightSideSendLabel(text: CharSequence?, desc: CharSequence?): Boolean {
         val t = norm(text)
         val d = norm(desc)
-        if (GROK_NON_SEND_WORDS.any { t.contains(it) || d.contains(it) }) return false
-        if (t.isNotEmpty() && !(isIgnorableIconDesc(t) || matchesSendPhrase(t))) return false
-        if (d.isNotEmpty() && !(isIgnorableIconDesc(d) || matchesSendPhrase(d))) return false
+        if (RIGHT_SIDE_NON_SEND_WORDS.any { t.contains(it) || d.contains(it) }) return false
+        if (t.isNotEmpty() && !(isIgnorableIconDesc(t) || isArrowGlyph(t) || matchesSendPhrase(t))) return false
+        if (d.isNotEmpty() && !(isIgnorableIconDesc(d) || isArrowGlyph(d) || matchesSendPhrase(d))) return false
         return true
     }
+
+    private val ARROW_GLYPHS = setOf("↑", "⬆", "⇧", "▲", "➤", "➢", "▶", "►", "➔", "➜", "→", "↑︎")
+
+    /** The button's own text is just an arrow character. */
+    fun isArrowGlyph(normalized: String): Boolean = normalized in ARROW_GLYPHS
 
     /** The post action "analyse with Grok" and similar Grok entry points are never a send button. */
     fun isGrokAnalyseId(viewIdResourceName: String?): Boolean {

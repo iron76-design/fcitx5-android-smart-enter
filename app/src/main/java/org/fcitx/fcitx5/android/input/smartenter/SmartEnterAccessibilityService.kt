@@ -437,17 +437,22 @@ class SmartEnterAccessibilityService : AccessibilityService() {
 
 
     /**
-     * X's Grok chat: the send control is an unlabeled round up-arrow at the right end of the
-     * composer footer, under the text. v2.3 only accepts known ids or exact Reply/Post/Send
-     * labels, so it never matched that arrow. This runs only after [tryTwitter] failed and only
-     * when the window has the centered top-bar title "Grok", so the inline reply composer is
-     * untouched. The post's "analyse with Grok" action is excluded by id.
+     * X, after the v2.3 Reply/Post match found nothing: look for a compact send or arrow control
+     * at the right of the focused input, including Grok chat's unlabeled round up-arrow at the
+     * right end of the composer footer.
+     *
+     * v2.4 ran this only when the centered top-bar title "Grok" was visible, so it stopped
+     * working as soon as the conversation was scrolled and the title left the screen. The title
+     * is no longer checked. The inline reply composer stays safe because [tryTwitter] runs first
+     * and clicks its Reply button when that button is present, and because this lookup only
+     * accepts an unlabeled arrow, an arrow description, or send wording. A control labeled
+     * Reply / 回复, the overflow menu, the microphone, the mode chip, plus and attachments are
+     * rejected, and so is the post's "analyse with Grok" action.
      */
-    private fun tryGrokChat(ctx: Ctx): Result? {
+    private fun tryRightSideSend(ctx: Ctx): Result? {
         if (!ctx.hasFocus) return null
         val window = slot(ctx.root)
         val field = fieldSlot(ctx)
-        var grokScreen = false
         var best: AccessibilityNodeInfo? = null
         var bestRight = Int.MIN_VALUE
         val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -457,28 +462,19 @@ class SmartEnterAccessibilityService : AccessibilityService() {
             val node = queue.removeFirst()
             for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
             if (!node.isVisibleToUser) continue
-            if (!grokScreen && SmartEnterMatcher.isGrokScreenTitle(node.text, node.contentDescription) &&
-                !node.isEditable && SmartEnterMatcher.isGrokTitlePosition(slot(node), window)
-            ) {
-                grokScreen = true
-            }
             if (node.isEditable || !node.isEnabled || isAncestorOrSelf(node, ctx.focused)) continue
-            if (!(hasClickAction(node) || isImageOrButton(node))) continue
-            if (SmartEnterMatcher.isGrokAnalyseId(node.viewIdResourceName)) continue
-            val entry = idEntry(node)
-            val tokens = idTokens(entry)
-            // blocked ids stay blocked, except that a "grok" token alone is expected on this screen
-            if (tokens.any { it in NEGATIVE_ID_TOKENS && it != "grok" }) continue
-            if (entry in setOf("tweet_curation_action", "inline_reply", "inline_retweet", "inline_like")) continue
-            if (!SmartEnterMatcher.isGrokSendArrowLabel(node.text, node.contentDescription)) continue
+            // Compose may expose the arrow as a plain View that is not clickable itself.
+            // Accept it when it is clickable, looks like an icon/button, or is a leaf view.
+            if (!(hasClickAction(node) || isImageOrButton(node) || node.childCount == 0)) continue
+            if (blockedForRightSideSend(node)) continue
+            if (!SmartEnterMatcher.isRightSideSendLabel(node.text, node.contentDescription)) continue
             val b = slot(node)
-            if (!SmartEnterMatcher.isGrokSendArrow(b, field, window)) continue
+            if (!SmartEnterMatcher.isRightSideSendControl(b, field, window)) continue
             if (b.right > bestRight) {
                 bestRight = b.right
                 best = node
             }
         }
-        if (!grokScreen) return null
         val node = best ?: return null
         if (findAppRoot(ctx.packageName)?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != ctx.focused) return null
         // Prefer ACTION_CLICK on the arrow or a compact clickable parent that does not own the
@@ -486,11 +482,32 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         val target = clickableTarget(node)?.takeIf {
             it.refresh() && it.isVisibleToUser && it.isEnabled && !it.isEditable &&
                 !isAncestorOrSelf(it, ctx.focused) &&
-                SmartEnterMatcher.isGrokSendArrow(slot(it), field, window)
+                !blockedForRightSideSend(it) &&
+                SmartEnterMatcher.isRightSideSendControl(slot(it), field, window)
         }
         target?.let { click(it)?.let { r -> return r } }
         if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return null
         return gestureClick(node)
+    }
+
+    /**
+     * The node, or an ancestor up to the focused composer, is an overflow, engagement,
+     * inline-reply starter, attachment or voice control, or the post's Grok analyse action.
+     * A "grok" token alone is allowed, because the Grok composer may use it in its own ids.
+     */
+    private fun blockedForRightSideSend(node: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth++ < 6) {
+            val id = cur.viewIdResourceName
+            if (SmartEnterMatcher.isGrokAnalyseId(id)) return true
+            val entry = idEntry(cur)
+            if (SmartEnterMatcher.isTwitterBlockedEntry(entry)) return true
+            if (idTokens(entry).any { it in NEGATIVE_ID_TOKENS && it != "grok" }) return true
+            if (cur.isEditable) break
+            cur = cur.parent
+        }
+        return false
     }
 
     /** step 1: per-app rules, using direct (uncached) queries on the app side */
@@ -646,10 +663,10 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         val focusRect = Rect().also { r -> focused?.getBoundsInScreen(r) }
         val ctx = Ctx(packageName, root, focused, focusRect, editorHint?.toString())
         if (packageName == SmartEnterMatcher.TWITTER) {
-            // v2.3 Reply/Post matching first. Only when that finds nothing, and only on the
-            // Grok chat screen (top bar titled "Grok"), look for Grok's composer send arrow.
+            // v2.3 Reply/Post matching first. Only when that finds nothing, look for a compact
+            // send or arrow control at the right of the focused input (Grok chat's up-arrow).
             tryTwitter(ctx)?.let { return it }
-            tryGrokChat(ctx)?.let { return it }
+            tryRightSideSend(ctx)?.let { return it }
             return Result.NotFound(if (diagnostic) dump(ctx, packageName) else null)
         }
         val aim = Aim()
