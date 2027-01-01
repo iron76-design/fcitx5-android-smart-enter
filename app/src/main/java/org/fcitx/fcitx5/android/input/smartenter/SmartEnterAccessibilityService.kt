@@ -330,6 +330,111 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun slot(node: AccessibilityNodeInfo): SmartEnterMatcher.SlotRect {
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        return SmartEnterMatcher.SlotRect(r.left, r.top, r.right, r.bottom)
+    }
+
+    /**
+     * X's inline Reply button can expose its label as a non-clickable child of the
+     * composer. Do not click that parent (it also owns the text field). Instead,
+     * use only a compact, exact-labelled/known button beside the focused composer.
+     * Never use an unlabeled coordinate guess or an engagement-row control.
+     */
+    private fun tryTwitter(ctx: Ctx): Result? {
+        if (!ctx.hasFocus) return null
+        val window = slot(ctx.root)
+        val field = fieldSlot(ctx)
+        data class Candidate(val node: AccessibilityNodeInfo, val target: AccessibilityNodeInfo?, val score: Int)
+        val candidates = mutableListOf<Candidate>()
+        val seen = mutableSetOf<AccessibilityNodeInfo>()
+
+        fun consider(node: AccessibilityNodeInfo) {
+            if (!seen.add(node)) return
+            if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled || node.isEditable ||
+                isAncestorOrSelf(node, ctx.focused)) return
+            val known = SmartEnterMatcher.isKnownSendId(ctx.packageName, node.viewIdResourceName)
+            val text = SmartEnterMatcher.norm(node.text)
+            val desc = SmartEnterMatcher.norm(node.contentDescription)
+            if (!known && text !in SmartEnterMatcher.TWITTER_LABELS &&
+                desc !in SmartEnterMatcher.TWITTER_LABELS) return
+            if (containsAny(text, NEGATIVE_PARTS) ||
+                (!SmartEnterMatcher.isUnresolvedResourceDesc(desc) && containsAny(desc, NEGATIVE_PARTS))) return
+
+            // Inspect the whole ancestry up to the shared composer, not just the nearest
+            // clickable target. In particular, inline_reply must never submit a message.
+            var cur: AccessibilityNodeInfo? = node
+            var shared: AccessibilityNodeInfo? = null
+            var depth = 0
+            while (cur != null && depth++ < 50) {
+                if (isAncestorOrSelf(cur, ctx.focused)) {
+                    shared = cur
+                    break
+                }
+                if (SmartEnterMatcher.isBlocked(ctx.packageName, cur.viewIdResourceName)) return
+                cur = cur.parent
+            }
+            if (shared == null) return
+            val local = SmartEnterMatcher.isTwitterLocalComposer(slot(shared), field, window)
+            if (!known && !local) return
+
+            val bounds = slot(node)
+            if (!SmartEnterMatcher.isTwitterComposerButton(bounds, field, window)) return
+            val target = clickableTarget(node)?.takeIf {
+                it.refresh() && it.isVisibleToUser && it.isEnabled && !it.isEditable &&
+                    !isAncestorOrSelf(it, ctx.focused) && !rejectBlocked(ctx.packageName, node, it) &&
+                    SmartEnterMatcher.isTwitterComposerButton(slot(it), field, window)
+            }
+            // A label can be nested inside a non-clickable button. Only tap the exact
+            // label/known id once we have verified the shared composer; no blind tapping.
+            if (target == null && !local) return
+            val distance = abs(bounds.centerY - field.centerY)
+            val score = (if (known) 1000 else 0) + (if (local) 100 else 0) - distance * 100 / window.width
+            candidates.add(Candidate(node, target, score))
+        }
+
+        val rule = RULES[ctx.packageName] ?: return null
+        rule.ids.forEach { id ->
+            runCatching { ctx.root.findAccessibilityNodeInfosByViewId("${ctx.packageName}:id/$id") }
+                .getOrNull()?.forEach(::consider)
+        }
+        // One traversal finds localized exact labels and avoids dozens of direct queries
+        // for every key press. Some versions expose labels only via the direct query.
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(ctx.root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < MAX_NODES) {
+            val node = queue.removeFirst()
+            if (SmartEnterMatcher.isKnownSendId(ctx.packageName, node.viewIdResourceName) ||
+                SmartEnterMatcher.norm(node.text) in SmartEnterMatcher.TWITTER_LABELS ||
+                SmartEnterMatcher.norm(node.contentDescription) in SmartEnterMatcher.TWITTER_LABELS) {
+                consider(node)
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+
+        if (candidates.isEmpty()) {
+            rule.labels.forEach { label ->
+                runCatching { ctx.root.findAccessibilityNodeInfosByText(label) }
+                    .getOrNull()?.forEach(::consider)
+            }
+        }
+        val best = candidates.maxByOrNull { it.score } ?: return null
+        // Do not click a stale candidate after the user changes focus or app windows.
+        if (findAppRoot(ctx.packageName)?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != ctx.focused) return null
+        best.target?.let { target ->
+            if (target.refresh() && target.isVisibleToUser && target.isEnabled &&
+                SmartEnterMatcher.isTwitterComposerButton(slot(target), field, window)) {
+                click(target)?.let { return it }
+            }
+        }
+        // An ACTION_CLICK may be unavailable on the node; a single gesture on the
+        // verified label is the same action as tapping Reply manually.
+        if (!best.node.refresh() || !best.node.isEnabled || !best.node.isVisibleToUser ||
+            !SmartEnterMatcher.isTwitterComposerButton(slot(best.node), field, window)) return null
+        return gestureClick(best.node)
+    }
+
     /** step 1: per-app rules, using direct (uncached) queries on the app side */
     private fun tryRule(ctx: Ctx, rule: AppRule, packageName: String, aim: Aim): Result? {
         var best: AccessibilityNodeInfo? = null
@@ -482,6 +587,9 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.also { it.refresh() }
         val focusRect = Rect().also { r -> focused?.getBoundsInScreen(r) }
         val ctx = Ctx(packageName, root, focused, focusRect, editorHint?.toString())
+        if (packageName == SmartEnterMatcher.TWITTER) {
+            return tryTwitter(ctx) ?: Result.NotFound(if (diagnostic) dump(ctx, packageName) else null)
+        }
         val aim = Aim()
         val rule = RULES[packageName]
         rule?.let { tryRule(ctx, it, packageName, aim) }?.let { return it }

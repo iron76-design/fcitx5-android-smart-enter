@@ -189,6 +189,26 @@ class SmartEnterMatcherTest {
     }
 
     @Test
+    fun twitterInlineReplyFooterAndExpandedToolbarAreSupported() {
+        val window = SmartEnterMatcher.SlotRect(0, 0, 690, 970)
+        val field = SmartEnterMatcher.SlotRect(107, 790, 620, 831)
+        val footer = SmartEnterMatcher.SlotRect(542, 868, 660, 937)
+        val composer = SmartEnterMatcher.SlotRect(16, 753, 675, 954)
+        assertTrue(SmartEnterMatcher.isTwitterComposerButton(footer, field, window))
+        assertTrue(SmartEnterMatcher.isTwitterLocalComposer(composer, field, window))
+        val expanded = SmartEnterMatcher.SlotRect(50, 220, 650, 800)
+        val toolbar = SmartEnterMatcher.SlotRect(540, 100, 660, 160)
+        assertTrue(SmartEnterMatcher.isTwitterComposerButton(toolbar, expanded, window))
+        assertFalse(SmartEnterMatcher.isTwitterComposerButton(
+            SmartEnterMatcher.SlotRect(20, 868, 100, 936), field, window))
+        assertFalse(SmartEnterMatcher.isTwitterComposerButton(
+            SmartEnterMatcher.SlotRect(0, 750, 690, 954), field, window))
+        assertFalse(SmartEnterMatcher.isTwitterLocalComposer(window, field, window))
+        assertFalse(SmartEnterMatcher.isTwitterComposerButton(
+            SmartEnterMatcher.SlotRect(540, 180, 660, 260), field, window))
+    }
+
+    @Test
     fun tiktokVerticalBandStaysOnTheInputRow() {
         assertEquals(240, SmartEnterMatcher.verticalBand(SmartEnterMatcher.TIKTOK, 800))
         assertEquals(120, SmartEnterMatcher.verticalBand(SmartEnterMatcher.DOUYIN, 120))
