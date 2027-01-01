@@ -268,6 +268,74 @@ internal object SmartEnterMatcher {
         !container.isEmpty() && !field.isEmpty() && !window.isEmpty() &&
             container.height <= field.height + window.width * 3 / 4
 
+
+    /**
+     * X's Grok chat shows the title "Grok" centered in the top bar. Only that screen may use the
+     * Grok send-arrow lookup; the inline reply composer under a post never has this title, so it
+     * keeps the v2.3 Reply-button matching and the "not sent" hint.
+     */
+    fun isGrokScreenTitle(text: CharSequence?, desc: CharSequence?): Boolean =
+        norm(text) == "grok" || norm(desc) == "grok"
+
+    /** The title sits in the top bar and is centered horizontally. */
+    fun isGrokTitlePosition(title: SlotRect, window: SlotRect): Boolean {
+        if (title.isEmpty() || window.isEmpty()) return false
+        if (title.top < window.top || title.bottom > window.top + window.height / 6) return false
+        val mid = window.left + window.width / 2
+        return kotlin.math.abs(title.centerX - mid) <= window.width / 6
+    }
+
+    /**
+     * The round up-arrow at the right end of the Grok composer footer, under the text.
+     * It must be compact, hug the right edge of the window, and sit on or just below the
+     * focused field. The microphone is one slot to the left, the "+" and mode chip are on the
+     * left, and the history / settings icons are in the top bar.
+     */
+    fun isGrokSendArrow(button: SlotRect, field: SlotRect, window: SlotRect): Boolean {
+        if (button.isEmpty() || field.isEmpty() || window.isEmpty()) return false
+        val w = window.width
+        if (button.left < window.left || button.right > window.right ||
+            button.top < window.top || button.bottom > window.bottom) return false
+        val bw = button.width
+        val bh = button.height
+        if (bw < 32 || bh < 32 || bw > w / 6 || bh > w / 6) return false
+        if (bw > bh * 2 || bh > bw * 2) return false
+        if (button.right < window.right - w / 10) return false
+        if (button.centerX <= field.centerX) return false
+        // not above the text, and not far below the composer footer
+        if (button.centerY < field.top) return false
+        if (button.top > field.bottom + maxOf(field.height, w / 4)) return false
+        return true
+    }
+
+    private val GROK_NON_SEND_WORDS = listOf(
+        "mic", "voice", "audio", "dictat", "record", "attach", "photo", "camera", "image",
+        "mode", "model", "auto", "think", "history", "setting", "menu", "more", "new chat",
+        "stop", "close", "back",
+        "麦克风", "话筒", "语音", "錄音", "录音", "附件", "图片", "照片", "相机", "自动", "模式",
+        "历史", "设置", "更多", "停止", "关闭", "返回",
+    )
+
+    /**
+     * Labels of the Grok send arrow: none, an arrow glyph, or send wording.
+     * The microphone, attachment, mode and stop controls are rejected by their labels.
+     */
+    fun isGrokSendArrowLabel(text: CharSequence?, desc: CharSequence?): Boolean {
+        val t = norm(text)
+        val d = norm(desc)
+        if (GROK_NON_SEND_WORDS.any { t.contains(it) || d.contains(it) }) return false
+        if (t.isNotEmpty() && !(isIgnorableIconDesc(t) || matchesSendPhrase(t))) return false
+        if (d.isNotEmpty() && !(isIgnorableIconDesc(d) || matchesSendPhrase(d))) return false
+        return true
+    }
+
+    /** The post action "analyse with Grok" and similar Grok entry points are never a send button. */
+    fun isGrokAnalyseId(viewIdResourceName: String?): Boolean {
+        val entry = idEntry(viewIdResourceName).lowercase(Locale.ROOT)
+        return entry == "tweet_grok_analyse_post" ||
+            (entry.contains("grok") && (entry.contains("analy") || entry.contains("post")))
+    }
+
     /** @see isTikTokSendColumn */
     fun isBesideSendSlot(button: SlotRect, field: SlotRect): Boolean =
         isTikTokSendColumn(button, field)

@@ -435,6 +435,64 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         return gestureClick(best.node)
     }
 
+
+    /**
+     * X's Grok chat: the send control is an unlabeled round up-arrow at the right end of the
+     * composer footer, under the text. v2.3 only accepts known ids or exact Reply/Post/Send
+     * labels, so it never matched that arrow. This runs only after [tryTwitter] failed and only
+     * when the window has the centered top-bar title "Grok", so the inline reply composer is
+     * untouched. The post's "analyse with Grok" action is excluded by id.
+     */
+    private fun tryGrokChat(ctx: Ctx): Result? {
+        if (!ctx.hasFocus) return null
+        val window = slot(ctx.root)
+        val field = fieldSlot(ctx)
+        var grokScreen = false
+        var best: AccessibilityNodeInfo? = null
+        var bestRight = Int.MIN_VALUE
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(ctx.root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < MAX_NODES) {
+            val node = queue.removeFirst()
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+            if (!node.isVisibleToUser) continue
+            if (!grokScreen && SmartEnterMatcher.isGrokScreenTitle(node.text, node.contentDescription) &&
+                !node.isEditable && SmartEnterMatcher.isGrokTitlePosition(slot(node), window)
+            ) {
+                grokScreen = true
+            }
+            if (node.isEditable || !node.isEnabled || isAncestorOrSelf(node, ctx.focused)) continue
+            if (!(hasClickAction(node) || isImageOrButton(node))) continue
+            if (SmartEnterMatcher.isGrokAnalyseId(node.viewIdResourceName)) continue
+            val entry = idEntry(node)
+            val tokens = idTokens(entry)
+            // blocked ids stay blocked, except that a "grok" token alone is expected on this screen
+            if (tokens.any { it in NEGATIVE_ID_TOKENS && it != "grok" }) continue
+            if (entry in setOf("tweet_curation_action", "inline_reply", "inline_retweet", "inline_like")) continue
+            if (!SmartEnterMatcher.isGrokSendArrowLabel(node.text, node.contentDescription)) continue
+            val b = slot(node)
+            if (!SmartEnterMatcher.isGrokSendArrow(b, field, window)) continue
+            if (b.right > bestRight) {
+                bestRight = b.right
+                best = node
+            }
+        }
+        if (!grokScreen) return null
+        val node = best ?: return null
+        if (findAppRoot(ctx.packageName)?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != ctx.focused) return null
+        // Prefer ACTION_CLICK on the arrow or a compact clickable parent that does not own the
+        // text field. Otherwise tap the arrow's center, as for Tako's up-arrow.
+        val target = clickableTarget(node)?.takeIf {
+            it.refresh() && it.isVisibleToUser && it.isEnabled && !it.isEditable &&
+                !isAncestorOrSelf(it, ctx.focused) &&
+                SmartEnterMatcher.isGrokSendArrow(slot(it), field, window)
+        }
+        target?.let { click(it)?.let { r -> return r } }
+        if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return null
+        return gestureClick(node)
+    }
+
     /** step 1: per-app rules, using direct (uncached) queries on the app side */
     private fun tryRule(ctx: Ctx, rule: AppRule, packageName: String, aim: Aim): Result? {
         var best: AccessibilityNodeInfo? = null
@@ -588,7 +646,11 @@ class SmartEnterAccessibilityService : AccessibilityService() {
         val focusRect = Rect().also { r -> focused?.getBoundsInScreen(r) }
         val ctx = Ctx(packageName, root, focused, focusRect, editorHint?.toString())
         if (packageName == SmartEnterMatcher.TWITTER) {
-            return tryTwitter(ctx) ?: Result.NotFound(if (diagnostic) dump(ctx, packageName) else null)
+            // v2.3 Reply/Post matching first. Only when that finds nothing, and only on the
+            // Grok chat screen (top bar titled "Grok"), look for Grok's composer send arrow.
+            tryTwitter(ctx)?.let { return it }
+            tryGrokChat(ctx)?.let { return it }
+            return Result.NotFound(if (diagnostic) dump(ctx, packageName) else null)
         }
         val aim = Aim()
         val rule = RULES[packageName]
