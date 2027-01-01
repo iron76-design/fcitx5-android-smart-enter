@@ -165,6 +165,23 @@ internal object SmartEnterMatcher {
         }
     }
 
+    // Whole controls only. A sentence in a chat, Send feedback, or Send money is not Send.
+    private val sendLabels = (SEND_WORDS - "submit").toSet() + setOf(
+        "send message", "send a message", "send prompt", "send button", "tap to send", "send now",
+        "send comment", "send reply", "发送消息", "发送信息", "发送提示", "发送提示词", "发送评论",
+        "发送回复", "发送按钮", "傳送訊息", "發送訊息", "傳送消息", "メッセージを送信", "메시지 보내기"
+    )
+
+    fun exactSend(value: CharSequence?): Boolean = norm(value) in sendLabels
+
+    fun isSendId(entry: String): Boolean {
+        val tokens = idTokens(entry)
+        return "send" in tokens && tokens.all {
+            it in setOf("action", "btn", "button", "send", "image", "iv", "tv", "icon", "view",
+                "chat", "composer", "message", "msg", "prompt", "comment", "reply", "text", "dm")
+        }
+    }
+
     fun isTikTokFamily(packageName: String): Boolean = packageName in TIKTOK_PACKAGES
 
     fun isTikTokSendLabel(normalized: String): Boolean =
@@ -210,13 +227,8 @@ internal object SmartEnterMatcher {
         else maxOf(height, 160)
     }
 
-    data class SlotRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-        val width: Int get() = right - left
-        val height: Int get() = bottom - top
-        val centerX: Int get() = (left + right) / 2
-        val centerY: Int get() = (top + bottom) / 2
-        fun isEmpty(): Boolean = width <= 0 || height <= 0
-    }
+    class SlotRect(left: Int, top: Int, right: Int, bottom: Int) :
+        ComposerPolicy.Box(left, top, right, bottom)
 
     /**
      * True when [button] overlaps [field] vertically, or sits within [margin] px of it.

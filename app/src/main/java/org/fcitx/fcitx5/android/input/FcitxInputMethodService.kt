@@ -390,93 +390,123 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     private var smartEnterJob: Job? = null
+    private var smartEnterToast: Toast? = null
 
-    /**
-     * Smart Enter: try to send the message in chat apps that don't declare an editor action.
-     * 1. if the optional accessibility service is enabled, click the app's send button;
-     * 2. except in X, otherwise (or no button found) fall back to a plain Enter key (default), or IME_ACTION_SEND
-     *    if the user chose so (some apps, eg. X, merely hide the keyboard on that action).
-     * @return true if the return key has been handled
-     */
+    // Lifecycle callbacks run on main. The accessibility lookup reads only this token
+    // off main and rechecks it immediately before performing a click or gesture.
+    @Volatile private var smartEnterSession = Any()
+
+    private fun resetSmartEnter() {
+        smartEnterSession = Any()
+        smartEnterJob?.cancel()
+        smartEnterJob = null
+        smartEnterToast?.cancel()
+        smartEnterToast = null
+    }
+
+    private fun toast(message: String) {
+        smartEnterToast?.cancel()
+        smartEnterToast = Toast.makeText(this, message, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    /** Returns false only when the regular editor action should run. */
     private fun handleSmartEnter(): Boolean {
         val info = currentInputEditorInfo ?: return false
-        if (!SmartEnter.isActive(info)) return false
         val pkg = info.packageName ?: return false
-        val kbd = prefs.keyboard
+        val route = SmartEnter.route(info)
+        if (route == SmartEnter.Route.DEFAULT) return false
+        val connection = currentInputConnection ?: return true
+        if (smartEnterJob?.isActive == true) return true
+        if (route == SmartEnter.Route.SEND) {
+            // A successful call acknowledges dispatch, not delivery. Never click as well.
+            val custom = !info.actionLabel.isNullOrBlank() && info.actionId != EditorInfo.IME_ACTION_UNSPECIFIED
+            connection.performEditorAction(if (custom) info.actionId else EditorInfo.IME_ACTION_SEND)
+            return true
+        }
+
+        val chat = route == SmartEnter.Route.CHAT
         val twitter = pkg == SmartEnterMatcher.TWITTER
-        val diagnostic = kbd.smartEnterDiagnostic.getValue()
-        val useEditorAction = kbd.smartEnterFallback.getValue() == SmartEnterFallback.EditorAction
-        val action = when (val declared = info.imeOptions and EditorInfo.IME_MASK_ACTION) {
-            EditorInfo.IME_ACTION_UNSPECIFIED, EditorInfo.IME_ACTION_NONE -> EditorInfo.IME_ACTION_SEND
-            else -> declared
+        val diagnostic = prefs.keyboard.smartEnterDiagnostic.getValue()
+        val forceSend = chat && prefs.keyboard.smartEnterFallback.getValue() == SmartEnterFallback.EditorAction
+        val session = smartEnterSession
+        fun current() = session === smartEnterSession && currentInputEditorInfo === info &&
+            currentInputConnection === connection
+
+        fun fallback() {
+            if (!current()) return
+            if (forceSend) connection.performEditorAction(EditorInfo.IME_ACTION_SEND)
+            else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         }
-        val fallback = {
-            if (useEditorAction) {
-                currentInputConnection?.performEditorAction(action)
-            } else {
-                // plain Enter: newline, or "Enter to send" if the app has such a setting
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-            }
-        }
-        val a11y = SmartEnterAccessibilityService.instance
-        if (a11y == null) {
-            if (twitter) {
-                toast(getString(R.string.smart_enter_x_service_required))
-            } else {
-                if (diagnostic) toast(getString(R.string.smart_enter_diag_disabled))
+
+        val service = SmartEnterAccessibilityService.instance
+        if (service == null) {
+            if (twitter) toast(getString(R.string.smart_enter_service_required))
+            else {
+                if (diagnostic && chat) toast(getString(R.string.smart_enter_diag_disabled))
                 fallback()
             }
             return true
         }
-        val editorHint = info.hintText
-        // ignore repeated presses while the previous one is still being processed
-        if (smartEnterJob?.isActive == true) return true
+
+        val editorHint = info.hintText?.toString()
         smartEnterJob = lifecycleScope.launch {
-            // X may update its reply composer asynchronously after the last input event.
-            // Retry only a failed lookup and only while the same editor is active. Never retry
-            // after a click/gesture was accepted, since that could submit twice.
-            var result: SmartEnterAccessibilityService.Result = SmartEnterAccessibilityService.Result.NoWindow
-            val attempts = if (twitter) 3 else 1
-            for (attempt in 0 until attempts) {
-                if (attempt > 0) delay(if (attempt == 1) 80L else 150L)
-                if ((twitter && currentInputEditorInfo !== info) || currentInputConnection == null) return@launch
-                result = withContext(Dispatchers.Default) {
-                    runCatching { a11y.clickSendButton(pkg, diagnostic && attempt == attempts - 1, editorHint) }
-                        .getOrDefault(SmartEnterAccessibilityService.Result.NotFound(null))
-                }
-                if (result is SmartEnterAccessibilityService.Result.Clicked) break
+            // Ordinary editors get a single, local probe. Chat layouts can update after
+            // committing a candidate. Pin all attempts to the very first input node.
+            val request = SmartEnterAccessibilityService.Request(pkg, editorHint, chat, selection.latest.end > 0) {
+                session === smartEnterSession
             }
-            when (val finalResult = result) {
-                is SmartEnterAccessibilityService.Result.Clicked -> {
-                    if (diagnostic) toast(getString(R.string.smart_enter_diag_clicked, finalResult.description))
-                    return@launch
-                }
-                is SmartEnterAccessibilityService.Result.NotFound -> {
-                    if (diagnostic) {
-                        val path = finalResult.dump?.let {
-                            withContext(Dispatchers.IO) { SmartEnterDump.save(this@FcitxInputMethodService, pkg, it) }
-                        }
-                        toast(
-                            if (path != null) getString(R.string.smart_enter_diag_not_found, path)
-                            else getString(R.string.smart_enter_diag_not_found_nosave)
-                        )
+            val attempts = if (twitter) 3 else if (chat) 2 else 1
+            for (attempt in 0 until attempts) {
+                if (attempt > 0) delay(if (attempt == 1) 70L else 120L)
+                if (!current()) return@launch
+                val last = attempt == attempts - 1
+                val result = withContext(Dispatchers.Default) {
+                    try {
+                        service.clickSendButton(request, diagnostic && last)
+                    } catch (_: RuntimeException) {
+                        // A remote click may already have been dispatched. Never resubmit.
+                        SmartEnterAccessibilityService.Result.Aborted
                     }
                 }
-                SmartEnterAccessibilityService.Result.NoWindow -> {
-                    if (diagnostic) toast(getString(R.string.smart_enter_diag_no_window))
+                if (!current()) return@launch
+                when (result) {
+                    is SmartEnterAccessibilityService.Result.Clicked -> {
+                        if (diagnostic) toast(getString(R.string.smart_enter_diag_clicked, result.description))
+                        return@launch
+                    }
+                    SmartEnterAccessibilityService.Result.Aborted -> return@launch
+                    SmartEnterAccessibilityService.Result.PlainEnter -> {
+                        sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                        return@launch
+                    }
+                    SmartEnterAccessibilityService.Result.Uncertain -> {
+                        if (chat) toast(getString(R.string.smart_enter_not_sent)) else fallback()
+                        return@launch
+                    }
+                    SmartEnterAccessibilityService.Result.NoWindow -> {
+                        if (!last) continue
+                        if (diagnostic) toast(getString(R.string.smart_enter_diag_no_window))
+                    }
+                    is SmartEnterAccessibilityService.Result.NotFound -> {
+                        if (!last) continue
+                        if (diagnostic) {
+                            val path = result.dump?.let {
+                                withContext(Dispatchers.IO) {
+                                    SmartEnterDump.save(this@FcitxInputMethodService, pkg, it)
+                                }
+                            }
+                            if (!current()) return@launch
+                            toast(if (path != null) getString(R.string.smart_enter_diag_not_found, path)
+                                else getString(R.string.smart_enter_diag_not_found_nosave))
+                        }
+                    }
                 }
+                if (twitter) {
+                    if (!diagnostic) toast(getString(R.string.smart_enter_not_sent))
+                } else fallback()
             }
-            if (twitter && currentInputEditorInfo !== info) return@launch
-            if (twitter) {
-                // A key shown as Send must not silently insert line breaks in X.
-                if (!diagnostic) toast(getString(R.string.smart_enter_x_not_sent))
-            } else if (currentInputEditorInfo?.packageName == pkg) fallback()
         }
         return true
-    }
-
-    private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
     /**
@@ -485,6 +515,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
      * raw key fields (eg. terminals) get Shift+Enter.
      */
     fun insertNewline() {
+        resetSmartEnter()
         val info = currentInputEditorInfo ?: return
         if (info.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL) {
             val eventTime = SystemClock.uptimeMillis()
@@ -844,6 +875,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        resetSmartEnter()
         // update selection as soon as possible
         // sometimes when restarting input, onUpdateSelection happens before onStartInput, and
         // initialSel{Start,End} is outdated. but it's the client app's responsibility to send
@@ -1167,6 +1199,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        resetSmartEnter()
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         decorLocationUpdated = false
         inputDeviceMgr.onFinishInputView()
@@ -1183,6 +1216,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
+        resetSmartEnter()
         Timber.d("onFinishInput")
         postFcitxJob {
             focus(false)
@@ -1191,6 +1225,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onUnbindInput() {
+        resetSmartEnter()
         cachedKeyEvents.evictAll()
         cachedKeyEventIndex = 0
         cursorUpdateIndex = 0
@@ -1203,6 +1238,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        resetSmartEnter()
         recreateInputViewPrefs.forEach {
             it.unregisterOnChangeListener(recreateInputViewListener)
         }
