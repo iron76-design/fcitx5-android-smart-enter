@@ -8,13 +8,8 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.input.keyboard.SmartEnterMode
-import splitties.bitflags.hasFlag
 
-/**
- * "Smart Enter": in chat apps whose message box doesn't declare an editor action
- * (multi-line text field, IME_FLAG_NO_ENTER_ACTION, action none/unspecified),
- * show a "send" return key and try to send the message instead of inserting a newline.
- */
+/** Chooses a route without examining any text the user has typed. */
 object SmartEnter {
 
     private val prefs by lazy { AppPrefs.getInstance().keyboard }
@@ -48,31 +43,49 @@ object SmartEnter {
         }
     }
 
-    /**
-     * whether Smart Enter should take over the return key for this editor
-     */
-    fun isActive(info: EditorInfo?): Boolean {
-        info ?: return false
+    enum class Route { DEFAULT, SEND, CHAT, PROBE }
+
+    // PROBE can identify a Send control on demand in a previously unknown app. Keep the
+    // ordinary return icon in an unclassified editor, including notes and documents.
+    fun isActive(info: EditorInfo?): Boolean = when (route(info)) {
+        Route.CHAT, Route.SEND -> true
+        else -> false
+    }
+
+    fun route(info: EditorInfo?): Route {
+        val pkg = info?.packageName ?: return Route.DEFAULT
         val mode = prefs.smartEnterMode.getValue()
-        if (mode == SmartEnterMode.Off) return false
-        ensurePackageList()
-        val pkg = info.packageName ?: return false
-        if (mode == SmartEnterMode.ListedApps && pkg !in packageSet()) return false
-        // only plain text fields; leave numbers, phones, dates and passwords alone
+        if (mode == SmartEnterMode.Off) return Route.DEFAULT
+        if (mode == SmartEnterMode.ListedApps) {
+            ensurePackageList()
+            if (pkg !in packageSet()) return Route.DEFAULT
+        }
         val type = info.inputType
-        if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
-        when (type and InputType.TYPE_MASK_VARIATION) {
-            InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-            InputType.TYPE_TEXT_VARIATION_URI,
-            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> return false
+        if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return Route.DEFAULT
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        when (variation) {
+            InputType.TYPE_TEXT_VARIATION_NORMAL, InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE,
+            InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE, InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT -> Unit
+            else -> return Route.DEFAULT
         }
-        if (info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_ENTER_ACTION)) return true
-        return when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
-            EditorInfo.IME_ACTION_UNSPECIFIED, EditorInfo.IME_ACTION_NONE -> true
-            else -> false
+        if (ComposerPolicy.excludedField(info.hintText) || ComposerPolicy.excludedField(info.fieldName)) {
+            return Route.DEFAULT
         }
+        val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        // A custom action takes precedence over the standard action. Preserve Search, Next,
+        // Go, Done and other editor-defined actions, even if NO_ENTER_ACTION is set.
+        if (!info.actionLabel.isNullOrBlank() && info.actionId != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            return if (SmartEnterMatcher.exactSend(info.actionLabel)) Route.SEND else Route.DEFAULT
+        }
+        when (action) {
+            EditorInfo.IME_ACTION_SEND -> return Route.SEND
+            EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_UNSPECIFIED -> Unit
+            else -> return Route.DEFAULT
+        }
+        val chat = variation == InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE ||
+            variation == InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE ||
+            ComposerPolicy.chatField(info.hintText) || ComposerPolicy.chatField(info.fieldName) ||
+            SmartEnterAccessibilityService.isChatApp(pkg) || mode == SmartEnterMode.ListedApps
+        return if (chat) Route.CHAT else Route.PROBE
     }
 }

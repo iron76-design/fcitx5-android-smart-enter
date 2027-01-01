@@ -11,6 +11,26 @@ import org.junit.Test
 
 class SmartEnterMatcherTest {
 
+    @Test fun localComposerGeometry() = ComposerPolicyCases.layout()
+    @Test fun controlAndFieldVetoes() = ComposerPolicyCases.controls()
+    @Test fun uniqueSelectionAndWindowIsolation() = ComposerPolicyCases.selection()
+
+    @Test
+    fun onlyExplicitSendLabelsAndIdsAreUniversal() {
+        listOf("发送", "Send", "Send prompt", "傳送消息", "发送消息", "送信").forEach {
+            assertTrue(it, SmartEnterMatcher.exactSend(it))
+        }
+        listOf("Send feedback", "Send money", "Submit", "Cancel", "发送验证码", "Reply", "回复", "分享").forEach {
+            assertFalse(it, SmartEnterMatcher.exactSend(it))
+        }
+        listOf("btnSend", "send_button", "chat_send", "sendMessage", "send").forEach {
+            assertTrue(it, SmartEnterMatcher.isSendId(it))
+        }
+        listOf("sender_name", "resend", "send_code", "btn_send_money", "send_feedback").forEach {
+            assertFalse(it, SmartEnterMatcher.isSendId(it))
+        }
+    }
+
     @Test
     fun twitterComposerIdsAreSendButtons() {
         listOf(
