@@ -190,7 +190,7 @@ class SmartEnterMatcherTest {
 
 
     @Test
-    fun grokChatSendArrowIsRecognisedOnlyAtTheRightOfTheComposer() {
+    fun rightSideSendArrowIsRecognisedOnlyAtTheRightOfTheComposer() {
         // bounds approximated from the Grok chat screenshot (window about 690 px wide)
         val window = SmartEnterMatcher.SlotRect(0, 0, 690, 1500)
         val field = SmartEnterMatcher.SlotRect(60, 690, 640, 800)
@@ -198,39 +198,85 @@ class SmartEnterMatcherTest {
         val mic = SmartEnterMatcher.SlotRect(520, 840, 575, 900)
         val plus = SmartEnterMatcher.SlotRect(40, 840, 100, 900)
         val history = SmartEnterMatcher.SlotRect(520, 110, 575, 165)
-        assertTrue(SmartEnterMatcher.isGrokSendArrow(sendArrow, field, window))
-        assertFalse(SmartEnterMatcher.isGrokSendArrow(mic, field, window))
-        assertFalse(SmartEnterMatcher.isGrokSendArrow(plus, field, window))
-        assertFalse(SmartEnterMatcher.isGrokSendArrow(history, field, window))
+        assertTrue(SmartEnterMatcher.isRightSideSendControl(sendArrow, field, window))
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(mic, field, window))
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(plus, field, window))
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(history, field, window))
         // the whole composer card is not a send button
-        assertFalse(SmartEnterMatcher.isGrokSendArrow(
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(
             SmartEnterMatcher.SlotRect(20, 670, 675, 920), field, window))
     }
 
     @Test
-    fun grokScreenNeedsTheCenteredTopBarTitle() {
+    fun rightSideSendLookupDoesNotDependOnTheGrokTitle() {
+        // The scrolled Grok chat: the top bar only shows the status bar, no "Grok" title.
+        // The lookup is purely geometric plus label, so the arrow is still accepted.
         val window = SmartEnterMatcher.SlotRect(0, 0, 690, 1500)
-        assertTrue(SmartEnterMatcher.isGrokScreenTitle("Grok", null))
-        assertTrue(SmartEnterMatcher.isGrokScreenTitle(null, "Grok"))
-        assertFalse(SmartEnterMatcher.isGrokScreenTitle("试用 Grok Bot", null))
-        assertFalse(SmartEnterMatcher.isGrokScreenTitle("回复", null))
-        assertTrue(SmartEnterMatcher.isGrokTitlePosition(
-            SmartEnterMatcher.SlotRect(310, 115, 380, 160), window))
-        // a "Grok" label on a post action row or off to one side is not the screen title
-        assertFalse(SmartEnterMatcher.isGrokTitlePosition(
-            SmartEnterMatcher.SlotRect(310, 900, 380, 945), window))
-        assertFalse(SmartEnterMatcher.isGrokTitlePosition(
-            SmartEnterMatcher.SlotRect(40, 115, 110, 160), window))
+        val field = SmartEnterMatcher.SlotRect(60, 560, 640, 760)
+        val sendArrow = SmartEnterMatcher.SlotRect(598, 790, 662, 854)
+        assertTrue(SmartEnterMatcher.isRightSideSendControl(sendArrow, field, window))
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel(null, null))
+        // an arrow drawn as text, or described as an arrow
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel("↑", null))
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel(null, "向上箭头"))
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel(null, "Send message"))
+        // the scroll-to-bottom chevron floating above the composer is above the field
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(
+            SmartEnterMatcher.SlotRect(612, 470, 660, 518), field, window))
     }
 
     @Test
-    fun grokSendArrowLabelsRejectMicrophoneAndModeControls() {
-        assertTrue(SmartEnterMatcher.isGrokSendArrowLabel(null, null))
-        assertTrue(SmartEnterMatcher.isGrokSendArrowLabel(null, "Send"))
-        assertTrue(SmartEnterMatcher.isGrokSendArrowLabel(null, "发送"))
-        assertFalse(SmartEnterMatcher.isGrokSendArrowLabel(null, "Voice input"))
-        assertFalse(SmartEnterMatcher.isGrokSendArrowLabel("自动", null))
-        assertFalse(SmartEnterMatcher.isGrokSendArrowLabel(null, "Stop"))
+    fun rightSideSendLookupRejectsMicModePlusAndAttachment() {
+        val window = SmartEnterMatcher.SlotRect(0, 0, 690, 1500)
+        val field = SmartEnterMatcher.SlotRect(60, 560, 640, 760)
+        // geometry: microphone is one slot left of the arrow, plus and mode chip are on the left
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(
+            SmartEnterMatcher.SlotRect(520, 792, 575, 852), field, window))
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(
+            SmartEnterMatcher.SlotRect(40, 792, 100, 852), field, window))
+        // the wide "paper plane 自动" mode chip
+        assertFalse(SmartEnterMatcher.isRightSideSendControl(
+            SmartEnterMatcher.SlotRect(120, 792, 260, 852), field, window))
+        // labels, even if such a control were placed at the right edge
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "麦克风"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "Voice input"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel("自动", null))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "Attach"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "添加附件"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "Add"))
+    }
+
+    @Test
+    fun rightSideSendLookupDoesNotTreatReplyOrOverflowAsSend() {
+        // inline reply under a post: its Reply button is found by the v2.3 matching first.
+        // If that matching ever misses, the fallback must not pick Reply or the overflow.
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel("回复", null))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "Reply"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel("发布", null))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "More options for this post"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "更多"))
+        assertTrue(SmartEnterMatcher.isTwitterBlockedEntry("tweet_curation_action"))
+        assertTrue(SmartEnterMatcher.isTwitterBlockedEntry("inline_reply"))
+        assertTrue(SmartEnterMatcher.isBlocked(
+            SmartEnterMatcher.TWITTER, "com.twitter.android:id/tweet_grok_analyse_post"))
+        assertFalse(SmartEnterMatcher.isTwitterBlockedEntry("tweet_button"))
+        assertFalse(SmartEnterMatcher.isTwitterBlockedEntry(""))
+        // the inline reply footer button geometry is on the right, so the label check is what
+        // keeps a missed Reply button from being clicked as an arrow
+        val window = SmartEnterMatcher.SlotRect(0, 0, 690, 970)
+        val field = SmartEnterMatcher.SlotRect(107, 790, 620, 831)
+        val footer = SmartEnterMatcher.SlotRect(560, 868, 660, 937)
+        assertTrue(SmartEnterMatcher.isTwitterComposerButton(footer, field, window))
+    }
+
+    @Test
+    fun rightSideSendLabelsRejectMicrophoneAndModeControls() {
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel(null, null))
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel(null, "Send"))
+        assertTrue(SmartEnterMatcher.isRightSideSendLabel(null, "发送"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "Voice input"))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel("自动", null))
+        assertFalse(SmartEnterMatcher.isRightSideSendLabel(null, "Stop"))
         assertTrue(SmartEnterMatcher.isGrokAnalyseId("com.twitter.android:id/tweet_grok_analyse_post"))
         assertFalse(SmartEnterMatcher.isGrokAnalyseId("com.twitter.android:id/grok_send_button"))
     }
