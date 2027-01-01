@@ -247,6 +247,27 @@ internal object SmartEnterMatcher {
         return button.left >= field.right - maxOf(w * 2, 180)
     }
 
+    /**
+     * X has both a top composer toolbar and a Reply button in the footer below the input.
+     * Scale bounds to the app window width rather than assuming a specific screen density.
+     * Keep the target compact and on the right; the timeline engagement row is not a send button.
+     */
+    fun isTwitterComposerButton(button: SlotRect, field: SlotRect, window: SlotRect): Boolean {
+        if (button.isEmpty() || field.isEmpty() || window.isEmpty()) return false
+        val w = window.width
+        if (button.left < window.left || button.right > window.right ||
+            button.top < window.top || button.bottom > window.bottom) return false
+        if (button.width > w / 2 || button.height > w / 4) return false
+        if (button.centerX <= window.left + w * 3 / 5) return false
+        return button.bottom >= field.top - w * 3 / 5 &&
+            button.top <= field.bottom + w * 2 / 5
+    }
+
+    /** Label-only detection must stay inside the focused composer, not the post timeline. */
+    fun isTwitterLocalComposer(container: SlotRect, field: SlotRect, window: SlotRect): Boolean =
+        !container.isEmpty() && !field.isEmpty() && !window.isEmpty() &&
+            container.height <= field.height + window.width * 3 / 4
+
     /** @see isTikTokSendColumn */
     fun isBesideSendSlot(button: SlotRect, field: SlotRect): Boolean =
         isTikTokSendColumn(button, field)

@@ -341,5 +341,7 @@
     <string name="smart_enter_diag_not_found">智能回车：没找到发送按钮，诊断文件已保存到 %1$s</string>
     <string name="smart_enter_diag_not_found_nosave">智能回车：没找到发送按钮（诊断文件保存失败）</string>
     <string name="smart_enter_diag_no_window">智能回车：读取不到应用窗口，请在无障碍设置中重新开启服务</string>
+    <string name="smart_enter_x_not_sent">未找到 X 的发送按钮，请点击 X 的回复按钮；长按回车可换行。</string>
+    <string name="smart_enter_x_service_required">请在系统无障碍设置中开启 Fcitx5 智能回车，以在 X 中发送。</string>
     <string name="smart_enter_diag_disabled">智能回车：无障碍服务未开启，已使用备用方式</string>
 </resources>

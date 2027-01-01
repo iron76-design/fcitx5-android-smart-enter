@@ -341,5 +341,7 @@
     <string name="smart_enter_diag_not_found">Smart Enter: no send button found. Dump saved to %1$s</string>
     <string name="smart_enter_diag_not_found_nosave">Smart Enter: no send button found (failed to save dump)</string>
     <string name="smart_enter_diag_no_window">Smart Enter: cannot read the app window. Re-enable the accessibility service.</string>
+    <string name="smart_enter_x_not_sent">Could not find the X send button. Tap Reply in X, or long-press Enter for a new line.</string>
+    <string name="smart_enter_x_service_required">Enable Fcitx5 Smart Enter in Android Accessibility to send in X.</string>
     <string name="smart_enter_diag_disabled">Smart Enter: accessibility service is off, using fallback</string>
 </resources>
