@@ -54,8 +54,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          trap 'echo "::error::APK identity check failed on line $LINENO"' ERR
           cd work
-          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          tools="$(find -L "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          echo "SDK signer: $tools"
           test -x "$tools"
           dir="$(dirname "$tools")"
           echo "$dir" >> "$GITHUB_PATH"
@@ -63,8 +65,11 @@ jobs:
           for part in app rime; do
             pkg=org.fcitx.fcitx5.android
             if [[ "$part" == rime ]]; then pkg=$pkg.plugin.rime; fi
-            apksigner verify --print-certs "old-$part.apk" > "$part.old-cert"
-            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$part.old-cert"
+            apksigner verify --verbose --print-certs "old-$part.apk" > "$part.old-cert"
+            grep -Fx 'Number of signers: 1' "$part.old-cert"
+            grep -E '^Signer .* certificate SHA-256 digest:' "$part.old-cert"
+            actual=$(awk '/^Signer .* certificate SHA-256 digest: / {print tolower($NF)}' "$part.old-cert" | sort -u)
+            test "$actual" = "$CERT_SHA256"
             aapt dump badging "old-$part.apk" > "$part.old"
             grep -F "package: name='$pkg' " "$part.old"
             code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" "$part.old")
@@ -105,6 +110,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          trap 'echo "::error::APK signature check failed on line $LINENO"' ERR
           cd work
           for part in app rime; do
             file="signed-$part.apk"
@@ -112,7 +118,9 @@ jobs:
             apksigner verify --verbose --print-certs "$file" > "$part.cert"
             grep -F 'Verified using' "$part.cert"
             grep -Fx 'Number of signers: 1' "$part.cert"
-            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$part.cert"
+            grep -E '^Signer .* certificate SHA-256 digest:' "$part.cert"
+            actual=$(awk '/^Signer .* certificate SHA-256 digest: / {print tolower($NF)}' "$part.cert" | sort -u)
+            test "$actual" = "$CERT_SHA256"
             aapt dump badging "$file" > "$part.signed"
             diff -q "$part.new" "$part.signed"
             sha256sum "$file"
