@@ -67,15 +67,20 @@ jobs:
             if [[ "$part" == rime ]]; then pkg=$pkg.plugin.rime; fi
             apksigner verify --verbose --print-certs "old-$part.apk" > "$part.old-cert"
             grep -Fx 'Number of signers: 1' "$part.old-cert"
-            grep -E '^Signer .* certificate SHA-256 digest:' "$part.old-cert"
-            actual=$(awk '/^Signer .* certificate SHA-256 digest: / {print tolower($NF)}' "$part.old-cert" | sort -u)
-            test "$actual" = "$CERT_SHA256"
+            grep -i 'sha-256' "$part.old-cert" || true
+            # All supported releases target API 23 and carry a v1 signature too.
+            # Require apksigner verification and hash the actual DER certificate.
+            keytool -printcert -rfc -jarfile "old-$part.apk" | openssl x509 -outform DER > "$part.old-cert.der"
+            echo "$CERT_SHA256  $part.old-cert.der" | sha256sum -c -
+            echo "Verified APK signing certificate: $CERT_SHA256"
             aapt dump badging "old-$part.apk" > "$part.old"
+            head -n1 "$part.old"
             grep -F "package: name='$pkg' " "$part.old"
             code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" "$part.old")
             test "$code" -lt 182
             zipalign -P 16 -f 4 "$part.apk" "aligned-$part.apk"
             aapt dump badging "aligned-$part.apk" > "$part.new"
+            head -n1 "$part.new"
             grep -F "package: name='$pkg' versionCode='182' versionName='smart-enter-v2.6'" "$part.new"
             grep -F "native-code: 'arm64-v8a'" "$part.new"
             if grep -Eq "application-debuggable|android.permission.INTERNET" "$part.new"; then exit 1; fi
@@ -118,9 +123,12 @@ jobs:
             apksigner verify --verbose --print-certs "$file" > "$part.cert"
             grep -F 'Verified using' "$part.cert"
             grep -Fx 'Number of signers: 1' "$part.cert"
-            grep -E '^Signer .* certificate SHA-256 digest:' "$part.cert"
-            actual=$(awk '/^Signer .* certificate SHA-256 digest: / {print tolower($NF)}' "$part.cert" | sort -u)
-            test "$actual" = "$CERT_SHA256"
+            grep -i 'sha-256' "$part.cert" || true
+            # All supported releases target API 23 and carry a v1 signature too.
+            # Require apksigner verification and hash the actual DER certificate.
+            keytool -printcert -rfc -jarfile "$file" | openssl x509 -outform DER > "$part.cert.der"
+            echo "$CERT_SHA256  $part.cert.der" | sha256sum -c -
+            echo "Verified APK signing certificate: $CERT_SHA256"
             aapt dump badging "$file" > "$part.signed"
             diff -q "$part.new" "$part.signed"
             sha256sum "$file"
