@@ -1,0 +1,165 @@
+name: Sign verified Smart Enter v2.6 ARM64 builds
+on:
+  push:
+    branches: [codex/sign-smart-enter-v2.6-arm64]
+    paths: ['.github/workflows/sign-smart-enter-v2.6.yml']
+
+permissions:
+  actions: read
+
+# One-time signing of PR 7's Ubuntu APKs. Its merge commit 35220cf and
+# source 6d457bc have the same tree b2bf83aa83d83f06c5c64014c7fe84655b23067a.
+# No project checkout, build scripts or user-supplied signing inputs.
+jobs:
+  sign:
+    if: github.repository == 'iron76-design/fcitx5-android-smart-enter' && github.ref == 'refs/heads/codex/sign-smart-enter-v2.6-arm64'
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 12
+    env:
+      CERT_SHA256: 25cf25e50967cdc452a01230c000209991fc3c291e578eaf04fe2c59cbcd3ccd
+    steps:
+      - name: Fetch two fixed build artifacts and previous releases
+        shell: bash
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          cd work
+          get_artifact() {
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
+              -H "Authorization: Bearer $READ_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" -o "$2"
+          }
+          get_artifact 18417274714 app.zip
+          get_artifact 18418731494 plugins.zip
+          releases="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download"
+          curl -fsSL --retry 3 "$releases/smart-enter-v2.5/fcitx5-android-smart-enter-v2.5-arm64-v8a.apk" -o old-app.apk
+          curl -fsSL --retry 3 "$releases/smart-enter-v2/fcitx5-android-plugin-rime-arm64-v8a.apk" -o old-rime.apk
+          sha256sum -c <<'SUMS'
+          be08b7f8d49a13c03b461ed2a5666cbc4b1573271d937a7e0270aa16c4b5c6e7  app.zip
+          79f3cf5a552b762aa1ebfe67c1bc2c9832e2ca2bb7234ef90210fc372c9277aa  plugins.zip
+          58832b9cbbb3070874a197c8b5dca72f1d06732487c876fdc10530190dbd98d1  old-app.apk
+          e95804a6be18945c7e078fc19da4f2f3c1c5c2558e021a652e89da6b617b633a  old-rime.apk
+          SUMS
+          unzip -p app.zip org.fcitx.fcitx5.android-smart-enter-v2.6-arm64-v8a-release-unsigned.apk > app.apk
+          unzip -p plugins.zip rime/org.fcitx.fcitx5.android.plugin.rime-smart-enter-v2.6-arm64-v8a-release-unsigned.apk > rime.apk
+          sha256sum -c <<'SUMS'
+          93e7105f31e68da3968cbd76bcea436cb38fc61d17d649effb0a9c4edc8c283d  app.apk
+          aec2a827b2c56dc655b771629ce22ae3cf391e75534f7c5f5e45acb721c8de85  rime.apk
+          SUMS
+
+      - name: Check release identities and align unsigned packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd work
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$tools"
+          dir="$(dirname "$tools")"
+          echo "$dir" >> "$GITHUB_PATH"
+          export PATH="$dir:$PATH"
+          for part in app rime; do
+            pkg=org.fcitx.fcitx5.android
+            if [[ "$part" == rime ]]; then pkg=$pkg.plugin.rime; fi
+            apksigner verify --print-certs "old-$part.apk" > "$part.old-cert"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$part.old-cert"
+            aapt dump badging "old-$part.apk" > "$part.old"
+            grep -F "package: name='$pkg' " "$part.old"
+            code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" "$part.old")
+            test "$code" -lt 182
+            zipalign -P 16 -f 4 "$part.apk" "aligned-$part.apk"
+            aapt dump badging "aligned-$part.apk" > "$part.new"
+            grep -F "package: name='$pkg' versionCode='182' versionName='smart-enter-v2.6'" "$part.new"
+            grep -F "native-code: 'arm64-v8a'" "$part.new"
+            if grep -Eq "application-debuggable|android.permission.INTERNET" "$part.new"; then exit 1; fi
+          done
+
+      - name: Sign only the two verified APKs
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.SIGN_KEY_BASE64 }}
+          KS_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
+          KS_PWD: ${{ secrets.SIGN_KEY_PWD }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          cd work
+          if [[ -z "$KS_B64" || -z "$KS_ALIAS" || -z "$KS_PWD" ]]; then
+            echo "::error::Missing release environment secrets"
+            exit 1
+          fi
+          tmp="$(mktemp -d "$RUNNER_TEMP/enter.XXXXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 --decode > "$tmp/release.ks"
+          unset KS_B64
+          for part in app rime; do
+            apksigner sign --ks "$tmp/release.ks" --ks-key-alias "$KS_ALIAS" \
+              --ks-pass env:KS_PWD --key-pass env:KS_PWD --v4-signing-enabled false \
+              --out "signed-$part.apk" "aligned-$part.apk"
+          done
+
+      - name: Verify Android signatures, alignment and exact package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd work
+          for part in app rime; do
+            file="signed-$part.apk"
+            zipalign -c -P 16 4 "$file"
+            apksigner verify --verbose --print-certs "$file" > "$part.cert"
+            grep -F 'Verified using' "$part.cert"
+            grep -Fx 'Number of signers: 1' "$part.cert"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$part.cert"
+            aapt dump badging "$file" > "$part.signed"
+            diff -q "$part.new" "$part.signed"
+            sha256sum "$file"
+          done
+
+      - name: Encrypt the two signed APKs for private delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd work
+          # Ephemeral delivery certificate only. No signing material is included.
+          cat > recipient.crt <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEKTCCApGgAwIBAgIUXc9vj6Pt7lNnxcdeT9AQ4fYgpu8wDQYJKoZIhvcNAQEL
+          BQAwJDEiMCAGA1UEAwwZU21hcnQtRW50ZXItdjIuNi10cmFuc2ZlcjAeFw0yNzAx
+          MDIwNDEyMTFaFw0yNzAxMDkwNDEyMTFaMCQxIjAgBgNVBAMMGVNtYXJ0LUVudGVy
+          LXYyLjYtdHJhbnNmZXIwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC1
+          6yZeXhvwQghkrZlXNz6GLsPseelwhJIFWeNcA05SYVZqS5KnAdFv8y0Nc+fTHz5G
+          c0aYiFVwOY2amSJUjfNdBjVzOxLjmz17/KwGtxGy3uDpNLTgzvIPLWXC4qt4Znus
+          Hzf7LRjrxGk/Yiwa5dsC8DdUTrZCHrdngSy8azGApGrr87eYETapy+X0csESCUBm
+          OFcu8ze3x90B4vTMUFKfFEPa2CM5ImG9ruG/3GEyv9ySB9Nabb+Y7YXwHqoUSbVD
+          IIV7imnDNKhNzcNZkSfIuv52hQO3nqRH+7T+d7YuZS0E1Y6b0mQtvRbHL9tBH3Uv
+          dQqxRUCVNRsiV3rwjUVrWRKm2bNBkHE37PUvGbk9BEsQq8Wo24pasluuvb5Y24oq
+          dRDjuVfeFw0F3T6TYMGJ5+mF6Q0vPYiOpd3h8stL7Y46IimguGxgchF0Ao6FlMJB
+          6mnI//4Yz1Y4jNcfpJwZtTnsg0AfC+/wRanDMqYbxhpyZoLDhlLEXZZAvNmA8zUC
+          AwEAAaNTMFEwHQYDVR0OBBYEFC65qJnqNswBa95Ud1j18hNOlezPMB8GA1UdIwQY
+          MBaAFC65qJnqNswBa95Ud1j18hNOlezPMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
+          hvcNAQELBQADggGBAEwf6ys3NOsSzR1MpGTgz/Zi2qjFc4KunRqrb5cmH9ePlH8l
+          NzI1XcRV12l3RUN0ygvNQjXgZ9dfrWfLMKn/RIZzzfEl0XUpmVOtC+4H+QsCXL0n
+          CnTY86zqxKYQhs8y4xBpXIP9mi+aWm3QGaXoz1zpl8tUtgKpej2mUxHhdK/PZUrh
+          znNGmdouF+98ARkOQQgHoFJv0z3xVt7CrKUJ84z4AfomuSJ31ikQ+C4SqxkV/+IP
+          ssRn8CrSt6ooN+cjjJMKRoOlH6GcSFIPJh64PglM5XoizqO5AmuM2G0nSdEix6xA
+          q/4fyMCqaRq1Meu4Sj12JAjN/3IcO4I40jFxNvlR23pUNDLlJ7YPTrPWJrRtKkL2
+          nCPilnjFZ8c8skuUTx26DqdvzbL8Kt4t48KN+xwBBeeqZby6HHbrAZMMQadEvslo
+          XRcBttKyyUEkwjdwXdkqvH53j08k4FycQOLo7KzMwjUi/3iPmFNgZDtDMUtgCnXe
+          4ZNYYiQ7yK5YcY1PJw==
+          -----END CERTIFICATE-----
+          CERT
+          mkdir ../delivery
+          for part in app rime; do
+            openssl cms -encrypt -binary -aes-256-cbc -in "signed-$part.apk" \
+              -outform DER -out "../delivery/$part.cms" recipient.crt
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smart-enter-v2.6-arm64-private
+          path: delivery/*.cms
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
