@@ -1,4 +1,4 @@
-name: Sign verified Smart Enter v2.6 ARM64 builds
+name: Publish Smart Enter v2.6 ARM64 by GPT 6.3 Astra
 on:
   push:
     branches: [codex/sign-smart-enter-v2.6-arm64]
@@ -12,7 +12,7 @@ permissions:
 # No project checkout, build scripts or user-supplied signing inputs.
 jobs:
   sign:
-    if: github.repository == 'iron76-design/fcitx5-android-smart-enter' && github.ref == 'refs/heads/codex/sign-smart-enter-v2.6-arm64'
+    if: github.event.before == '2d04763ed442786eb71d5c4c8ceb0f1dfdd30099' && github.repository == 'iron76-design/fcitx5-android-smart-enter' && github.ref == 'refs/heads/codex/sign-smart-enter-v2.6-arm64'
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 12
@@ -134,48 +134,97 @@ jobs:
             sha256sum "$file"
           done
 
-      - name: Encrypt the two signed APKs for private delivery
+      - name: Match both APKs against the approved v2.6 files
         shell: bash
         run: |
           set -euo pipefail
-          cd work
-          # Ephemeral delivery certificate only. No signing material is included.
-          cat > recipient.crt <<'CERT'
-          -----BEGIN CERTIFICATE-----
-          MIIEKTCCApGgAwIBAgIUXc9vj6Pt7lNnxcdeT9AQ4fYgpu8wDQYJKoZIhvcNAQEL
-          BQAwJDEiMCAGA1UEAwwZU21hcnQtRW50ZXItdjIuNi10cmFuc2ZlcjAeFw0yNzAx
-          MDIwNDEyMTFaFw0yNzAxMDkwNDEyMTFaMCQxIjAgBgNVBAMMGVNtYXJ0LUVudGVy
-          LXYyLjYtdHJhbnNmZXIwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC1
-          6yZeXhvwQghkrZlXNz6GLsPseelwhJIFWeNcA05SYVZqS5KnAdFv8y0Nc+fTHz5G
-          c0aYiFVwOY2amSJUjfNdBjVzOxLjmz17/KwGtxGy3uDpNLTgzvIPLWXC4qt4Znus
-          Hzf7LRjrxGk/Yiwa5dsC8DdUTrZCHrdngSy8azGApGrr87eYETapy+X0csESCUBm
-          OFcu8ze3x90B4vTMUFKfFEPa2CM5ImG9ruG/3GEyv9ySB9Nabb+Y7YXwHqoUSbVD
-          IIV7imnDNKhNzcNZkSfIuv52hQO3nqRH+7T+d7YuZS0E1Y6b0mQtvRbHL9tBH3Uv
-          dQqxRUCVNRsiV3rwjUVrWRKm2bNBkHE37PUvGbk9BEsQq8Wo24pasluuvb5Y24oq
-          dRDjuVfeFw0F3T6TYMGJ5+mF6Q0vPYiOpd3h8stL7Y46IimguGxgchF0Ao6FlMJB
-          6mnI//4Yz1Y4jNcfpJwZtTnsg0AfC+/wRanDMqYbxhpyZoLDhlLEXZZAvNmA8zUC
-          AwEAAaNTMFEwHQYDVR0OBBYEFC65qJnqNswBa95Ud1j18hNOlezPMB8GA1UdIwQY
-          MBaAFC65qJnqNswBa95Ud1j18hNOlezPMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
-          hvcNAQELBQADggGBAEwf6ys3NOsSzR1MpGTgz/Zi2qjFc4KunRqrb5cmH9ePlH8l
-          NzI1XcRV12l3RUN0ygvNQjXgZ9dfrWfLMKn/RIZzzfEl0XUpmVOtC+4H+QsCXL0n
-          CnTY86zqxKYQhs8y4xBpXIP9mi+aWm3QGaXoz1zpl8tUtgKpej2mUxHhdK/PZUrh
-          znNGmdouF+98ARkOQQgHoFJv0z3xVt7CrKUJ84z4AfomuSJ31ikQ+C4SqxkV/+IP
-          ssRn8CrSt6ooN+cjjJMKRoOlH6GcSFIPJh64PglM5XoizqO5AmuM2G0nSdEix6xA
-          q/4fyMCqaRq1Meu4Sj12JAjN/3IcO4I40jFxNvlR23pUNDLlJ7YPTrPWJrRtKkL2
-          nCPilnjFZ8c8skuUTx26DqdvzbL8Kt4t48KN+xwBBeeqZby6HHbrAZMMQadEvslo
-          XRcBttKyyUEkwjdwXdkqvH53j08k4FycQOLo7KzMwjUi/3iPmFNgZDtDMUtgCnXe
-          4ZNYYiQ7yK5YcY1PJw==
-          -----END CERTIFICATE-----
-          CERT
-          mkdir ../delivery
-          for part in app rime; do
-            openssl cms -encrypt -binary -aes-256-cbc -in "signed-$part.apk" \
-              -outform DER -out "../delivery/$part.cms" recipient.crt
-          done
+          mkdir verified
+          mv work/signed-app.apk verified/SmartEnter-v2.6-arm64-release.apk
+          mv work/signed-rime.apk verified/Rime-v2.6-arm64-release.apk
+          cd verified
+          sha256sum -c <<'SUMS'
+          b9718b0675027fe60b9d514505ffc5c9fc84606af6f519eccf5750ede926c157  SmartEnter-v2.6-arm64-release.apk
+          c7abd7cceebf90df25f407e7cf21ad2c16673a2f6f67bc844f535beb112db91d  Rime-v2.6-arm64-release.apk
+          SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: smart-enter-v2.6-arm64-private
-          path: delivery/*.cms
+          name: verified-v2.6-arm64
+          path: verified/*.apk
+          if-no-files-found: error
           compression-level: 0
           retention-days: 1
-          if-no-files-found: error
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish the exact v2.6 files after checking the draft assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: smart-enter-v2.6
+          TARGET: 6d457bc885c09230301424989df3aa37dc4c902e
+          TITLE: Smart Enter v2.6 (arm64-v8a) by GPT 6.3 Astra
+        run: |
+          set -euo pipefail
+          app=SmartEnter-v2.6-arm64-release.apk
+          rime=Rime-v2.6-arm64-release.apk
+          gh run download "$GITHUB_RUN_ID" --name verified-v2.6-arm64 --dir packages
+          cd packages
+          sha256sum -c <<'SUMS'
+          b9718b0675027fe60b9d514505ffc5c9fc84606af6f519eccf5750ede926c157  SmartEnter-v2.6-arm64-release.apk
+          c7abd7cceebf90df25f407e7cf21ad2c16673a2f6f67bc844f535beb112db91d  Rime-v2.6-arm64-release.apk
+          SUMS
+          cat > notes.md <<'NOTES'
+          ## 智能回车 v2.6
+
+          在「设置 → 虚拟键盘 → 智能回车」选择「所有应用（自动识别聊天框）」，再到系统无障碍设置启用「Fcitx5 智能回车」。新装的应用也会参与识别。短按回车尝试发送，长按换行。
+
+          - 优先使用输入框提供的发送动作。需要点击时，先在当前输入框附近查找发送或回复按钮。
+          - 识别无文字的发送箭头时会检查聊天场景、草稿和按钮位置。切换输入框后，取消之前的查找。
+          - 保留 X 帖子回复、Grok 对话、TikTok、Tako 和抖音的适配。搜索、下一项、完成等操作仍由应用处理。
+
+          仅支持 **arm64-v8a**，版本号 **182**。安装 `SmartEnter-v2.6-arm64-release.apk` 即可覆盖本分支的 v2 至 v2.5。使用中州韵的用户可以保留本分支的旧插件，或安装同签名的 `Rime-v2.6-arm64-release.apk`。与上游官方版签名不同，无法直接覆盖官方版。
+
+          智能回车回归测试和 APK 签名验证通过。尚未进行真机测试，实际效果取决于应用向键盘和无障碍服务提供的信息。两个 APK 均未申请联网权限。
+
+          ## Smart Enter v2.6
+
+          Choose **Settings → Virtual keyboard → Smart Enter → All apps** and enable **Fcitx5 Smart Enter** in Android Accessibility. This also covers newly installed apps. Tap Enter to try sending a message or hold it for a new line.
+
+          The keyboard prefers the app’s native Send action, then looks for a send or reply button near the active editor. Unlabelled arrows require a chat context, a draft and a matching position. Focus changes cancel pending searches. Search, Next and Done keep their original actions.
+
+          **ARM64 only** (version code 182). The keyboard updates this fork’s v2 through v2.5 in place. The matching Rime plugin is optional if you already use this fork’s plugin. Upstream official releases use a different signing key. Smart Enter regression tests and APK signature checks passed. Device testing is pending, and support varies by app.
+
+          ## SHA-256
+
+          | File | SHA-256 |
+          | --- | --- |
+          | `SmartEnter-v2.6-arm64-release.apk` | `b9718b0675027fe60b9d514505ffc5c9fc84606af6f519eccf5750ede926c157` |
+          | `Rime-v2.6-arm64-release.apk` | `c7abd7cceebf90df25f407e7cf21ad2c16673a2f6f67bc844f535beb112db91d` |
+          | Signing certificate | `25cf25e50967cdc452a01230c000209991fc3c291e578eaf04fe2c59cbcd3ccd` |
+
+          Unofficial build of [Fcitx5 for Android](https://github.com/fcitx5-android/fcitx5-android) · LGPL-2.1 · [Source](https://github.com/iron76-design/fcitx5-android-smart-enter/tree/6d457bc885c09230301424989df3aa37dc4c902e) · [Smart Enter tests](https://github.com/iron76-design/fcitx5-android-smart-enter/actions/runs/53178683856)
+
+          Smart Enter v2.6 by GPT 6.3 Astra
+          NOTES
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/git/commits/$TARGET" --jq '.tree.sha')" = b2bf83aa83d83f06c5c64014c7fe84655b23067a
+          gh api "$repo/git/matching-refs/tags/$TAG" | jq -e --arg ref "refs/tags/$TAG" 'all(.[]; .ref != $ref)'
+          gh api "$repo/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name != $tag)'
+          gh release create "$TAG" --draft --target "$TARGET" --title "$TITLE" --notes-file notes.md "$app" "$rime"
+          gh api "$repo/releases?per_page=100" | jq -e --arg tag "$TAG" --arg title "$TITLE" --arg commit "$TARGET" \
+            '[.[] | select(.tag_name == $tag and .name == $title and .target_commitish == $commit and .draft)] | select(length == 1) | .[0]' > draft.json
+          id="$(jq -er '.id' draft.json)"
+          jq -e --arg app "$app" --arg rime "$rime" '
+            (.assets | length) == 2 and
+            any(.assets[]; .name == $app and .state == "uploaded" and .size == 54558326 and .digest == "sha256:b9718b0675027fe60b9d514505ffc5c9fc84606af6f519eccf5750ede926c157") and
+            any(.assets[]; .name == $rime and .state == "uploaded" and .size == 5767967 and .digest == "sha256:c7abd7cceebf90df25f407e7cf21ad2c16673a2f6f67bc844f535beb112db91d")
+          ' draft.json
+          gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --jq '.html_url'
+          test "$(gh api "$repo/git/ref/tags/$TAG" --jq '.object.sha')" = "$TARGET"
